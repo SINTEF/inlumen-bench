@@ -172,6 +172,8 @@ class BenchCodegenModel:
         started = time.monotonic()
         result = await asyncio.to_thread(self.ctx.llm.chat, messages, purpose=operation, max_tokens=max_tokens)
         (self.folder / f"{entry['request']:02d}-{operation}.response.txt").write_text(result.text)
+        if getattr(result, "reasoning", ""):
+            (self.folder / f"{entry['request']:02d}-{operation}.reasoning.txt").write_text(result.reasoning)
         usage = result.usage or {}
         entry.update(request_id=getattr(result, "request_id", None), seconds=round(time.monotonic() - started, 2),
                      input_tokens=usage.get("input_tokens"), output_tokens=usage.get("output_tokens"),
@@ -216,7 +218,12 @@ class Inlumen(Method):
             headers.setdefault("X-Title", "inlumen-bench")
         return openai_model_client(ctx.llm.model, base_url=profile.base_url,
                                    api_key=profile.resolved_key() or None,
-                                   default_headers=headers or None, timeout=profile.timeout_s)
+                                   default_headers=headers or None, timeout=profile.timeout_s,
+                                   **({"extra_body": extras} if (extras := ctx.llm.request_extras()) else {}),
+                                   **({"temperature": t} if (t := getattr(ctx.llm, "temperature", None)) is not None
+                                      else {}),
+                                   **({"reasoning_effort": e} if (e := getattr(ctx.llm, "reasoning_effort", None))
+                                      else {}))
 
     @staticmethod
     def _composition_conditions(opts: dict) -> dict:

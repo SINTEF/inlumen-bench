@@ -59,6 +59,10 @@ class ChatResult:
     usage_provenance: str  # "provider_reported" or "unavailable"
     cost_usd: float | None
     raw_usage: dict | None = field(default=None, repr=False)
+    # The upstream provider that served the request, as OpenRouter reports it (e.g. "Cerebras").
+    served_by: str | None = None
+    # The model's reasoning text, when the server streams it apart from the reply.
+    reasoning: str = field(default="", repr=False)
 
 
 class LLMClient:
@@ -70,12 +74,27 @@ class LLMClient:
         budget: Budget | None = None,
         *,
         transport: httpx.BaseTransport | None = None,
+        temperature: float | None = None,
+        reasoning_effort: str | None = None,
     ) -> None:
         self.profile = profile
         self.model = model
+        # Used for every request that doesn't set its own; None sends none.
+        self.temperature = temperature
+        # OpenAI-style `reasoning_effort` ("low", "medium", "high", ...) for every request; None sends none.
+        self.reasoning_effort = reasoning_effort
         self.events = events
         self.budget = budget or Budget()
         self._transport = transport
+
+    def request_extras(self) -> dict:
+        """Fields added to every request body: the profile's extra fields and, on OpenRouter,
+        the routing to a preferred provider that serves this model."""
+        extras = dict(self.profile.extra_body or {})
+        routing = provider_routing(self.profile, self.model, self._transport)
+        if routing:
+            extras["provider"] = routing
+        return extras
 
     @property
     def ref(self) -> ModelRef:
@@ -106,14 +125,20 @@ class LLMClient:
         parent_id: str | None = None,
     ) -> ChatResult:
         body: dict = {"model": self.model, "messages": messages, "stream": True}
+        if temperature is None:
+            temperature = self.temperature
         if temperature is not None:
             body["temperature"] = temperature
+        if self.reasoning_effort:
+            body["reasoning_effort"] = self.reasoning_effort
         if max_tokens is not None:
             body["max_tokens"] = max_tokens
         if self.profile.stream_usage:
             body["stream_options"] = {"include_usage": True}
         if self.profile.is_openrouter:
             body["usage"] = {"include": True}
+        for key, value in self.request_extras().items():
+            body.setdefault(key, value)
 
         last_error: Exception | None = None
         for attempt in range(INFRA_RETRIES + 1):
@@ -144,9 +169,11 @@ class LLMClient:
         )
         start = time.monotonic()
         chunks: list[str] = []
+        thinking: list[str] = []
         received_chars = 0
         usage = None
         resolved_model = None
+        served_by = None
         finish_reason = None
         last_progress = start
 
@@ -190,6 +217,7 @@ class LLMClient:
                     if data.get("error"):
                         fail("provider", json.dumps(data["error"]), True)
                     resolved_model = data.get("model") or resolved_model
+                    served_by = data.get("provider") or served_by
                     if data.get("usage"):
                         usage = data["usage"]
                     for choice in data.get("choices") or []:
@@ -199,7 +227,9 @@ class LLMClient:
                             chunks.append(delta)
                             received_chars += len(delta)
                         # Thinking models stream reasoning first; it is progress, not reply text.
-                        received_chars += len(message.get("reasoning") or message.get("reasoning_content") or "")
+                        reasoning_delta = message.get("reasoning") or message.get("reasoning_content") or ""
+                        thinking.append(reasoning_delta)
+                        received_chars += len(reasoning_delta)
                         finish_reason = choice.get("finish_reason") or finish_reason
                     now = time.monotonic()
                     if now - last_progress >= PROGRESS_INTERVAL_S:
@@ -231,6 +261,7 @@ class LLMClient:
             purpose=purpose,
             model=str(self.ref),
             resolved_model=resolved_model,
+            served_by=served_by,
             finish_reason=finish_reason,
             latency_s=round(latency, 3),
             received_chars=received_chars,
@@ -253,6 +284,8 @@ class LLMClient:
             usage_provenance="provider_reported" if usage else "unavailable",
             cost_usd=cost,
             raw_usage=usage,
+            served_by=served_by,
+            reasoning="".join(thinking),
         )
 
 
@@ -273,6 +306,47 @@ def _normalize_usage(usage: dict | None) -> dict | None:
         "reasoning_tokens": completion_details.get("reasoning_tokens"),
         "total_tokens": usage.get("total_tokens"),
     }
+
+
+_ROUTING_CACHE: dict[tuple, dict] = {}
+_ROUTING_LOCK = threading.Lock()
+
+
+def provider_routing(profile: Profile, model: str, transport: httpx.BaseTransport | None = None) -> dict | None:
+    """OpenRouter routing for `model` from the profile's preferred providers: the first
+    preferred provider that serves the model gets every request, with no fallback
+    ({"only": [slug], "allow_fallbacks": False}). None when the profile prefers none, is not
+    OpenRouter, or none of them serves the model (OpenRouter then routes as usual).
+
+    Looked up once per model from OpenRouter's endpoint list. A failed lookup raises
+    instead of silently routing elsewhere."""
+    prefer = [p.strip().lower() for p in profile.prefer_providers if p.strip()]
+    if not prefer or not profile.is_openrouter or not model:
+        return None
+    key = (profile.base_url.rstrip("/"), model, tuple(prefer))
+    with _ROUTING_LOCK:
+        if key in _ROUTING_CACHE:
+            return _ROUTING_CACHE[key]["routing"]
+    client = LLMClient(profile, model, EventLog(None), transport=transport)
+    url = f"{key[0]}/models/{model.split(':')[0]}/endpoints"
+    try:
+        with client._client() as http:
+            response = http.get(url, headers=client._headers())
+    except httpx.HTTPError as exc:
+        raise RuntimeError(f"provider lookup for {model}: {type(exc).__name__}: {exc}") from exc
+    if response.status_code == 404:
+        served: set[str] = set()
+    elif response.status_code >= 400:
+        raise RuntimeError(f"provider lookup for {model}: HTTP {response.status_code}: {response.text[:300]}")
+    else:
+        endpoints = ((response.json() or {}).get("data") or {}).get("endpoints") or []
+        served = {(e.get("tag") or "").split("/")[0].lower() for e in endpoints} - {""}
+        served |= {(e.get("provider_name") or "").lower() for e in endpoints} - {""}
+    chosen = next((p for p in prefer if p in served), None)
+    routing = {"only": [chosen], "allow_fallbacks": False} if chosen else None
+    with _ROUTING_LOCK:
+        _ROUTING_CACHE[key] = {"routing": routing}
+    return routing
 
 
 def list_models(profile: Profile) -> list[str]:

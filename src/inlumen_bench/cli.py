@@ -16,7 +16,7 @@ from rich.table import Table
 from . import __version__
 from .config import bench_paths, config_path, load_config, resolve_data_dir, restore_owner, save_config
 from .corpus import Corpus, CorpusError, ensure_images, fetch, setup
-from .providers import PRESETS, Profile, load_profiles, remove_profile, upsert_profile
+from .providers import PRESETS, Profile, load_profiles, remove_profile, routing_label, upsert_profile
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help="Benchmark pipeline design and code generation on ServiceCraft.")
 datasets_app = typer.Typer(no_args_is_help=True, help="Find, check and fetch datasets.")
@@ -134,11 +134,11 @@ def providers_list() -> None:
     if not profiles:
         console.print("no profiles (add one with `bench providers add`)")
         return
-    table = Table("name", "base url", "servers for runs", "api key", "parallel", "timeout", "stall")
+    table = Table("name", "base url", "servers for runs", "api key", "prefers", "parallel", "timeout", "stall")
     for p in profiles.values():
         m = p.masked()
         key = f"env:{p.api_key_env}" if p.api_key_env else (m["api_key"] or "—")
-        table.add_row(p.name, p.base_url, "\n".join(p.run_endpoints) or "base url", key, str(p.max_parallel), f"{p.timeout_s:.0f}s", f"{p.stall_s:.0f}s")
+        table.add_row(p.name, p.base_url, "\n".join(p.run_endpoints) or "base url", key, routing_label(p) or "—", str(p.max_parallel), f"{p.timeout_s:.0f}s", f"{p.stall_s:.0f}s")
     console.print(table)
 
 
@@ -155,6 +155,12 @@ def providers_add(
     endpoint: Optional[list[str]] = typer.Option(
         None, help="A server for runs, repeatable: one Ollama per GPU (see scripts/ollama-gpus). "
                    "Runs then go to these instead of the base URL."),
+    prefer_provider: Optional[list[str]] = typer.Option(
+        None, "--prefer-provider", help="OpenRouter: for a model this upstream provider serves, send all its "
+                                        "requests there, with no fallback (repeatable, in order of preference), "
+                                        "e.g. --prefer-provider cerebras. Other models route as usual."),
+    extra_body: Optional[str] = typer.Option(
+        None, help="JSON object merged into every request body (e.g. other OpenRouter routing fields)."),
 ) -> None:
     if preset not in PRESETS:
         _fail(f"Unknown preset {preset!r}")
@@ -164,9 +170,19 @@ def providers_add(
             values[key] = value
     if not values["base_url"]:
         _fail("--base-url is required for a custom profile")
+    body: dict = {}
+    if extra_body:
+        try:
+            body = json.loads(extra_body)
+        except json.JSONDecodeError as exc:
+            _fail(f"--extra-body is not valid JSON: {exc}")
+        if not isinstance(body, dict):
+            _fail("--extra-body must be a JSON object")
     api_key = typer.prompt("API key", hide_input=True) if ask_key else None
     path = upsert_profile(Profile(name=name, api_key=api_key, api_key_env=api_key_env,
-                                  endpoints=list(endpoint or []), **values))
+                                  endpoints=list(endpoint or []), extra_body=body,
+                                  prefer_providers=[p.strip().lower() for p in prefer_provider or [] if p.strip()],
+                                  **values))
     console.print(f"saved profile {name!r} in {path}")
 
 
@@ -185,13 +201,26 @@ def providers_models(name: str, contains: Optional[str] = typer.Option(None)) ->
             console.print(model)
 
 
+@providers_app.command("routing")
+def providers_routing(name: str, model: list[str]) -> None:
+    """Show where a profile's requests for each model go (no model request is made)."""
+    from .llm import provider_routing
+
+    profile = load_profiles()[name]
+    for m in model:
+        routing = provider_routing(profile, m)
+        console.print(f"{m}: " + (f"only {', '.join(routing['only'])} (no fallback)" if routing
+                                  else "OpenRouter's own routing" + (" (no preferred provider serves it)"
+                                                                     if profile.prefer_providers else "")))
+
+
 @providers_app.command("test")
 def providers_test(name: str, model: str) -> None:
     from .llm import ping
 
     result = ping(load_profiles()[name], model)
     console.print(f"[green]✓[/green] {result.resolved_model or model} answered {result.text.strip()!r} "
-                  f"in {result.latency_s:.1f}s · usage {result.usage_provenance} · cost {result.cost_usd}")
+                  f"in {result.latency_s:.1f}s{f' · served by {result.served_by}' if result.served_by else ''} · usage {result.usage_provenance} · cost {result.cost_usd}")
 
 
 # ---- single-case tools ----------------------------------------------------
@@ -243,6 +272,12 @@ def run(
                                           "or else different models side by side."),
     runs_per_model: int = typer.Option(
         1, help="Runs of one model at a time per server. Keep 1 for Ollama (one request per model at a time)."),
+    temperature: str = typer.Option(
+        "auto", help="Temperature of every model request, for all methods: a number, `none` (the provider's "
+                     "default) or `auto` (inLUMEN's default: 0.1 for --step code, none for --step design)."),
+    reasoning_effort: Optional[str] = typer.Option(
+        None, help="Reasoning effort of every model request, for all methods (none, minimal, low, medium, high). "
+                   "Unset: none is sent, and the model's or provider's default applies."),
     grounding: str = typer.Option("on", help="Composition: metamodel grounding on, off or both (ablation)."),
     contracts: str = typer.Option("on", help="Implementation: explicit artifact contracts on, off or both."),
     repair: str = typer.Option("on", help="Implementation: the repair loop on, off or both."),
@@ -264,6 +299,11 @@ def run(
         if not model:
             _fail("--model is required")
         limits = {k: v for k, v in {"max_cost_usd": max_cost, "max_seconds": max_seconds, "max_requests": max_requests}.items() if v is not None}
+        if temperature not in ("auto", "none"):
+            try:
+                float(temperature)
+            except ValueError:
+                _fail("--temperature takes a number, none or auto")
         levels = {"on": (True,), "off": (False,), "both": (True, False)}
         for flag, value in (("--grounding", grounding), ("--contracts", contracts), ("--repair", repair)):
             if value not in levels:
@@ -276,6 +316,9 @@ def run(
                                     cases=corpus.resolve_cases(case) if case or design_from == "reference" else [],
                                     methods=method, models=model, repetitions=reps, seed=seed, limits=limits,
                                     conditions=conditions, runs_per_model=runs_per_model,
+                                    reasoning_effort=reasoning_effort or None,
+                                    temperature=(temperature if temperature == "auto" else None
+                                                 if temperature == "none" else float(temperature)),
                                     method_options={"inlumen": {"repair_attempts": repairs}} if step == "code" else {})
         except (FileExistsError, ValueError, KeyError, CorpusError) as exc:
             _fail(str(exc))

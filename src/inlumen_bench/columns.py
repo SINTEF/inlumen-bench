@@ -30,6 +30,14 @@ _add("Run", [
     ("case_number", "", "First three digits of the case identifier."),
     ("method", "", "inlumen (inLUMEN's agents) or direct (one-request baseline)."),
     ("model", "", "Model as endpoint profile:model name."),
+    ("provider_pinned", "", "OpenRouter upstream provider all the run's requests were sent to (a preferred "
+                            "provider of the profile that serves the model; no fallback); empty when "
+                            "OpenRouter routed freely."),
+    ("served_by", "", "Upstream providers that served the run's requests, as OpenRouter reported them."),
+    ("temperature", "", "Sampling temperature sent with every model request of the run; empty when none was "
+                        "sent (the provider's default)."),
+    ("reasoning_effort", "", "Reasoning effort sent with every model request of the run (low, medium, high, ...); "
+                             "empty when none was sent (the model's or provider's default)."),
     ("replicate", "index", "Replicate number, from 0."),
     ("condition", "", "Experimental condition in words, e.g. 'contracts · repair ×3', 'ungrounded', 'baseline'."),
     ("composition_source", "", "Where the composition came from: 'prompt' (composed in this run), 'reference' "

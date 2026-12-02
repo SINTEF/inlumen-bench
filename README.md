@@ -54,7 +54,7 @@ scripts/bench-docker datasets fetch
 scripts/bench-docker setup
 scripts/bench-docker run pilot -c 016 --model openrouter:<model-id> -m inlumen -m direct -n 3
 ```
-After changing the code, rebuild with `docker compose build` (or `docker build -t inlumen-bench:0.3.8 .`).
+After changing the code, rebuild with `docker compose build` (or `docker build -t inlumen-bench:0.3.11 .`).
 
 ### Docker settings
 There is one `docker-compose.yml` for a laptop and a server; what differs goes in a
@@ -175,7 +175,7 @@ authors' machine; it follows ServiceCraft's documented requalification workflow.
 ### Installing inLUMEN's agents
 The `inlumen` method imports [`inlumen-agents`](https://pypi.org/project/inlumen-agents/),
 which the `inlumen` extra installs from PyPI at the exact version pinned in
-`pyproject.toml` (currently `1.0.0b6.dev6`, a pre-release). The Docker image installs
+`pyproject.toml` (currently `1.0.0`). The Docker image installs
 the same extra. To benchmark another release, change the pin and rebuild.
 
 To try unreleased inLUMEN changes, install a checkout over the pinned release:
@@ -349,6 +349,38 @@ bench providers add lab --base-url http://gpu-box:8000/v1 --max-parallel 2
 bench providers models openrouter --contains claude
 bench providers test ollama qwen3-coder
 ```
+An OpenRouter profile can prefer upstream providers: for a model a preferred provider
+serves, all its requests go to that provider, with no fallback, so the runs measure one
+provider and not a mix; a model none of them serves keeps OpenRouter's own routing.
+```sh
+bench providers add openrouter --preset openrouter --api-key-env OPENROUTER_API_KEY \
+  --prefer-provider cerebras
+bench providers routing openrouter openai/gpt-oss-120b qwen/qwen3-coder   # where each model goes
+bench providers test openrouter openai/gpt-oss-120b                     # prints "served by Cerebras"
+```
+(the Models page has the same field). The bench looks up each model's providers once
+(OpenRouter's endpoint list) and adds `"provider": {"only": ["cerebras"], "allow_fallbacks":
+false}` to its requests; if the lookup fails, the run stops as an infrastructure error
+instead of going elsewhere. With your own provider key added in OpenRouter's settings
+(BYOK), OpenRouter uses that key; the cost it then reports may be only its own fee, not the
+provider's bill. Each run records its routing in its conditions (`provider_routing`), and
+the export has `provider_pinned` and `served_by` (the providers OpenRouter reports for the
+requests).
+
+Two request settings belong to the experiment and apply to every request of every method
+(Launch page, "Limits per run", or `bench run` options); each run records them, and the
+export has `temperature` and `reasoning_effort`:
+- **Temperature** (`--temperature`): by default inLUMEN's own, 0.1 for implementation
+  (its code generator's default) and none for composition (its design agent sends none).
+- **Reasoning effort** (`--reasoning-effort none|minimal|low|medium|high`): sent as
+  `reasoning_effort`; unset sends none. Thinking models served at their highest effort can
+  spend the whole output limit reasoning and never answer: qwen3.8-27b on Cerebras (32,768
+  output tokens at most) reasoned through all of them on every code request, and finished
+  in about 2,500 reasoning tokens at `medium`.
+
+The reasoning text of each reply is kept next to it (`work/implementation/NN-*.reasoning.txt`,
+`work/reasoning-0.md` for the baseline) when the server streams it.
+
 Profiles are stored in `~/.config/inlumen-bench/providers.json` (owner-only).
 Keys are never written into run folders or returned by the dashboard.
 

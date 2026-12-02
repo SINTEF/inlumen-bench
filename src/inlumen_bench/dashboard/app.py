@@ -29,9 +29,10 @@ from inlumen_bench.events import read_events
 from inlumen_bench.jobs import RUN_LOG, JobBusy, Jobs, kill_run, read_log, run_cli, snapshot
 from inlumen_bench.methods import METHODS
 from inlumen_bench.metrics import categorize
-from inlumen_bench.providers import PRESETS, Profile, load_profiles, remove_profile, upsert_profile
+from inlumen_bench.providers import PRESETS, Profile, load_profiles, remove_profile, routing_label, upsert_profile
 from inlumen_bench.runner import (REFERENCE, Experiment, create_experiment, delete_experiment, delete_runs,
-                                  dependents, episode_state, make_conditions, successful_designs)
+                                  default_temperature, dependents, episode_state, make_conditions,
+                                  successful_designs)
 
 RUNS = Path(os.environ.get("INLUMEN_BENCH_RUNS_DIR", "runs")).resolve()
 NAME_RE = r"^[A-Za-z0-9_.-]{1,60}$"
@@ -287,6 +288,8 @@ def experiment_detail(name: str) -> None:
         "Models": ", ".join(exp.models),
         "Cases × replicates": f"{len(exp.cases)} × {exp.repetitions}",
         "Limits per run": limits,
+        "Temperature": "provider default" if exp.temperature is None else f"{exp.temperature:g}",
+        "Reasoning effort": exp.reasoning_effort or "provider default",
     }
     grid = st.columns(3)
     for i, (k, v) in enumerate(facts.items()):
@@ -980,6 +983,22 @@ def launch_page() -> None:
         max_requests = l3.number_input("Max model requests", 1, value=60 if phase == "code" else 40)
         tool_iterations = l4.number_input("Max tool calls per turn", 5, 100, 30, disabled=phase != "design",
                                           help="Composition: tool calls the design agent may make in one turn.")
+        t1, t2 = st.columns([1, 3], vertical_alignment="bottom")
+        inlumen_default = default_temperature(phase)
+        send_temperature = t1.checkbox("Send a temperature", value=inlumen_default is not None,
+                                       help="Off: requests carry no temperature, and the provider's default applies.")
+        temperature_value = t2.number_input(
+            "Temperature (all methods)", 0.0, 2.0, inlumen_default if inlumen_default is not None else 0.1,
+            step=0.05, disabled=not send_temperature,
+            help="Sent with every model request of the experiment, for every method. inLUMEN's own default is "
+                 "0.1 for code generation and none for the design agent.")
+        temperature = float(temperature_value) if send_temperature else None
+        effort = st.selectbox(
+            "Reasoning effort (all methods)", ["provider default", "none", "minimal", "low", "medium", "high"],
+            help="Sent with every model request as `reasoning_effort`. Thinking models served at their highest "
+                 "effort (qwen3.8 on Cerebras, for example) can spend the whole output limit reasoning and "
+                 "never answer; a lower effort bounds the reasoning. Recorded with every run.")
+        reasoning_effort = None if effort == "provider default" else effort
         evaluate = phase == "code" and st.checkbox("Execute with ServiceCraft when implementation ends", value=True)
 
     # ---- summary and start
@@ -1017,7 +1036,8 @@ def launch_page() -> None:
                                   models=models, repetitions=int(reps), seed=int(seed), limits=limits,
                                   conditions=conditions,
                                   method_options={"inlumen": {"max_tool_iterations": int(tool_iterations)}},
-                                  runs_per_model=int(per_model))
+                                  runs_per_model=int(per_model), temperature=temperature,
+                                  reasoning_effort=reasoning_effort)
             else:
                 # inlumen-standalone reads max_repairs; inLUMEN's code generator, repair_attempts (0-6).
                 options = {m: {"max_repairs": int(repairs), "repair_attempts": int(repairs)}
@@ -1026,7 +1046,8 @@ def launch_page() -> None:
                                   design_models=sorted({d["model"] for d in designs}) or None, name=name,
                                   cases=c.resolve_cases(numbers), methods=methods, models=models,
                                   repetitions=int(reps), seed=int(seed), limits=limits, method_options=options,
-                                  conditions=conditions, runs_per_model=int(per_model))
+                                  conditions=conditions, runs_per_model=int(per_model), temperature=temperature,
+                                  reasoning_effort=reasoning_effort)
         except (FileExistsError, ValueError, KeyError, CorpusError) as exc:
             st.error(str(exc).strip("'\""))
             return
@@ -1067,6 +1088,7 @@ def models_page() -> None:
         st.dataframe(pd.DataFrame([{
             "name": p.name, "base url": p.base_url, "servers for runs": ", ".join(p.run_endpoints) or "base url",
             "api key": f"env:{p.api_key_env}" if p.api_key_env else (p.masked()["api_key"] or "none"),
+            "prefers": routing_label(p) or "—",
             "parallel": p.max_parallel, "timeout (s)": p.timeout_s, "stall (s)": p.stall_s,
         } for p in profiles.values()]), hide_index=True, width="stretch")
     else:
@@ -1096,7 +1118,8 @@ def models_page() -> None:
                     try:
                         r = ping(profiles[name], model)
                         st.success(f"Reply: {r.text.strip()[:200]!r} · {r.latency_s:.1f}s · usage {r.usage_provenance} · "
-                                   f"cost {r.cost_usd if r.cost_usd is not None else 'not reported'}. "
+                                   f"cost {r.cost_usd if r.cost_usd is not None else 'not reported'}"
+                                   f"{f' · served by {r.served_by}' if r.served_by else ''}. "
                                    f"Use it as `{name}:{model}`.")
                     except Exception as exc:
                         st.error(str(exc))
@@ -1120,6 +1143,13 @@ def models_page() -> None:
             placeholder="http://127.0.0.1:11435/v1, http://127.0.0.1:11436/v1",
             help="Several servers with the same models, used side by side: runs go to these instead of "
                  "the base URL. Start one Ollama per GPU with scripts/ollama-gpus.")
+        routing = st.text_input(
+            "OpenRouter: preferred providers (optional)", value=routing_label(existing),
+            placeholder="cerebras",
+            help="Provider slugs, comma-separated, in order of preference. For a model one of them serves, "
+                 "all its requests go to the first such provider, with no fallback; other models keep "
+                 "OpenRouter's own routing. With your own provider key added in OpenRouter (BYOK), "
+                 "OpenRouter uses that key.")
         g1, g2, g3 = st.columns(3)
         parallel = g1.number_input("Parallel requests per server", min_value=1, value=int(base.get("max_parallel", 4)))
         timeout = g2.number_input("Timeout (s)", min_value=1, value=int(base.get("timeout_s", 600)))
@@ -1136,7 +1166,9 @@ def models_page() -> None:
                     api_key_env=key_env.strip() or None,
                     headers=existing.headers if existing else {},
                     max_parallel=int(parallel), timeout_s=float(timeout), stall_s=float(stall),
-                    endpoints=[u.strip() for u in servers.replace(",", " ").split() if u.strip()]))
+                    endpoints=[u.strip() for u in servers.replace(",", " ").split() if u.strip()],
+                    extra_body=existing.extra_body if existing else {},
+                    prefer_providers=[x.strip().lower() for x in routing.split(",") if x.strip()]))
                 st.toast(f"Saved {name}")
                 st.rerun()
     if existing and st.button(f"Remove {existing.name}", type="secondary"):
