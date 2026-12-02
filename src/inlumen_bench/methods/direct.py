@@ -40,6 +40,8 @@ class Direct(Method):
         ctx.events.emit("stage_started", stage="one-shot generation")
         result = ctx.llm.chat(messages, purpose="generate_bundle")
         (ctx.work_dir / "response-0.md").write_text(result.text)
+        if getattr(result, "reasoning", ""):
+            (ctx.work_dir / "reasoning-0.md").write_text(result.reasoning)
 
         files = parse_bundle(result.text)
         usage = result.usage or {}
@@ -47,11 +49,14 @@ class Direct(Method):
                    "final_valid": None, "recovered_by_repair": False,
                    "input_tokens": usage.get("input_tokens"), "output_tokens": usage.get("output_tokens")}
         if "definitions.py" not in files:
-            details["implementation"] = {**attempt, "final_failure_reason": "response contained no definitions.py",
-                                         "final_failure_category": "format"}
+            cut_off = result.finish_reason in ("length", "max_tokens")
+            reason = ("reply was cut off at the output limit and contained no definitions.py" if cut_off
+                      else "response contained no definitions.py")
+            details["implementation"] = {**attempt, "final_failure_reason": reason,
+                                         "final_failure_category": "budget" if cut_off else "format"}
             return MethodResult(
                 "generation_failed",
-                error="response contained no definitions.py",
+                error=reason,
                 counters={"model_requests": 1, "code_producing_requests": 1},
                 details=details,
             )

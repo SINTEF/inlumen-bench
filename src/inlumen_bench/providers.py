@@ -55,6 +55,13 @@ class Profile:
     # GPU, see scripts/ollama-gpus). When set, runs go to these instead of `base_url`; each
     # runs one model at a time. `base_url` is still used to list and test models.
     endpoints: list[str] = field(default_factory=list)
+    # OpenRouter: upstream providers (slugs such as "cerebras") to use for a model whenever
+    # they serve it. The first preferred provider that serves the model gets all its requests,
+    # with no fallback; a model none of them serves keeps OpenRouter's own routing.
+    prefer_providers: list[str] = field(default_factory=list)
+    # Extra fields merged into every chat request body. Fields the bench sets itself
+    # (model, messages, stream, provider routing, ...) win.
+    extra_body: dict = field(default_factory=dict)
 
     @property
     def run_endpoints(self) -> list[str]:
@@ -74,6 +81,10 @@ class Profile:
         key = self.api_key
         data["api_key"] = f"{key[:6]}…{key[-4:]}" if key and len(key) > 12 else ("set" if key else None)
         return data
+
+
+def routing_label(profile: "Profile | None") -> str:
+    return ", ".join(profile.prefer_providers) if profile and profile.prefer_providers else ""
 
 
 def providers_path() -> Path:

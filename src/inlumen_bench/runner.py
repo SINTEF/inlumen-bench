@@ -57,6 +57,9 @@ def is_model_failure(error: str) -> bool:
 TRACK_SHORT = {"natural_language": "nl", "fixed_graph": "fg"}
 STAGES = ("design", "code")
 DESIGN_METHOD = "inlumen"
+# inLUMEN's code generator samples at this temperature by default (CodegenConfig.temperature).
+CODE_TEMPERATURE = 0.1
+REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high")
 REFERENCE = "reference"
 # Before bench 0.2, `inlumen` was a standalone reimplementation of inLUMEN.
 LEGACY_METHOD_ALIASES = {"inlumen": "inlumen-standalone"}
@@ -118,6 +121,13 @@ class Experiment:
     # with 1, parallel runs go to different models, each on its own GPU. Hosted APIs can
     # take more.
     runs_per_model: int = 1
+    # Sampling temperature of every model request of the experiment, for all methods;
+    # None sends none (the provider's default). Experiments made before bench 0.3.10
+    # have None, which is what they ran with.
+    temperature: float | None = None
+    # OpenAI-style reasoning effort of every request ("none", "minimal", "low", "medium",
+    # "high"); None sends none, so the model's or provider's default applies.
+    reasoning_effort: str | None = None
 
     @property
     def design_source(self) -> str:
@@ -243,15 +253,28 @@ def delete_runs(root: Path, run_ids: list[str]) -> int:
     return removed
 
 
+def default_temperature(stage: str) -> float | None:
+    """inLUMEN's own defaults: its code generator samples at 0.1, its design agent sends
+    no temperature (the provider's default)."""
+    return CODE_TEMPERATURE if stage == "code" else None
+
+
 def create_experiment(root: Path, corpus: Corpus, *, stage: str = "code", design_from: str = REFERENCE,
-                      design_models: list[str] | None = None, **kwargs) -> Experiment:
+                      design_models: list[str] | None = None, temperature: float | None | str = "auto",
+                      **kwargs) -> Experiment:
     """Creates an experiment of one step. Code experiments take designs from
-    `design_from`: "reference", or a design experiment next to `root`."""
+    `design_from`: "reference", or a design experiment next to `root`. `temperature`
+    applies to every request of every method: "auto" uses inLUMEN's default for the
+    step (see `default_temperature`), None sends none."""
     if (root / "experiment.json").exists():
         raise FileExistsError(f"{root} already has an experiment; use `bench run --resume`")
     if stage not in STAGES:
         raise ValueError(f"Unknown step {stage!r}; use design or code")
-    extra: dict = {"stage": stage}
+    if kwargs.get("reasoning_effort") not in (None, *REASONING_EFFORTS):
+        raise ValueError(f"Unknown reasoning effort {kwargs['reasoning_effort']!r}; "
+                         f"use one of {', '.join(REASONING_EFFORTS)}")
+    extra: dict = {"stage": stage,
+                   "temperature": default_temperature(stage) if temperature == "auto" else temperature}
     if stage == "design":
         kwargs.update(methods=[DESIGN_METHOD], tracks=["natural_language"])
     elif design_from == REFERENCE:
@@ -472,6 +495,8 @@ def run_episode(root: Path, corpus: Corpus, exp: Experiment, ep: dict, profiles,
             "composition_source": ("prompt" if exp.stage == "design" else ep.get("design_episode")
                                    and f"{exp.design_from}/{ep['design_episode']}" or ep.get("design")),
             "limits": dict(exp.limits),
+            "temperature": exp.temperature,
+            "reasoning_effort": exp.reasoning_effort,
             "options": {**exp.method_options.get(ep["method"], {}), **(ep.get("condition_options") or {})},
             **({"name": ep["condition"]} if ep.get("condition") else {}),
         },
@@ -507,7 +532,8 @@ def run_episode(root: Path, corpus: Corpus, exp: Experiment, ep: dict, profiles,
             contract=contract_text,
             submission_dir=ep_dir / "submission",
             work_dir=ep_dir / "work",
-            llm=LLMClient(profile, ref.model, events, budget),
+            llm=LLMClient(profile, ref.model, events, budget, temperature=exp.temperature,
+                          reasoning_effort=exp.reasoning_effort),
             events=events,
             budget=budget,
             asset_names=(corpus.case_info(ep["case_id"])["logical_to_asset"]
@@ -516,6 +542,9 @@ def run_episode(root: Path, corpus: Corpus, exp: Experiment, ep: dict, profiles,
             design=design,
         )
         ctx.work_dir.mkdir()
+        # Which upstream provider the run's requests are pinned to (OpenRouter), if any.
+        state["conditions"]["provider_routing"] = ctx.llm.request_extras().get("provider")
+        _write_state(ep_dir, state)
         result = method.design(ctx) if exp.stage == "design" else method.generate(ctx)
         events.emit("phase_finished", phase=phase)
         state.update(status=result.status, error=result.error, checkpoints=result.checkpoints,
@@ -611,6 +640,7 @@ def usage_totals(events_path: Path) -> dict:
     totals = {"requests": 0, "failed_requests": 0, "usage_unavailable": 0, "cost_unavailable": 0,
               "input_tokens": 0, "output_tokens": 0, "cached_input_tokens": 0, "reasoning_tokens": 0,
               "cost_usd": 0.0, "request_seconds": 0.0}
+    served_by: set[str] = set()
     for e in read_events(events_path):
         if e["type"] == "request_failed":
             totals["failed_requests"] += 1
@@ -619,6 +649,8 @@ def usage_totals(events_path: Path) -> dict:
             continue
         totals["requests"] += 1
         totals["request_seconds"] += e.get("latency_s") or 0
+        if e.get("served_by"):
+            served_by.add(e["served_by"])
         usage = e.get("usage")
         if not usage:
             totals["usage_unavailable"] += 1
@@ -631,4 +663,6 @@ def usage_totals(events_path: Path) -> dict:
             totals["cost_usd"] += e["cost_usd"]
     totals["cost_usd"] = round(totals["cost_usd"], 6)
     totals["request_seconds"] = round(totals["request_seconds"], 2)
+    # Upstream providers that served the requests (OpenRouter), to check provider pinning held.
+    totals["served_by"] = ", ".join(sorted(served_by))
     return totals
