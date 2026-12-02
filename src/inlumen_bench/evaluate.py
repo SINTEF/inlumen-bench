@@ -26,7 +26,8 @@ def entry_id(episode_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "_", episode_id)
 
 
-def evaluate_experiment(root: Path, corpus: Corpus, log=print) -> Path | None:
+def evaluate_experiment(root: Path, corpus: Corpus, log=print, activity=None) -> Path | None:
+    """`activity` (an activity.Claim) receives the phase and ServiceCraft's progress, for the dashboard."""
     exp = Experiment.load(root)
     ensure_images(corpus, log)
     registry = corpus.registry(qualified=True)
@@ -95,9 +96,13 @@ def evaluate_experiment(root: Path, corpus: Corpus, log=print) -> Path | None:
         ev.emit("phase_started", phase="evaluate")
     cmd, env, cwd = corpus.evaluator_command("batch", str(batch / "manifest.json"), "--output", str(batch / "output"))
     log(f"evaluating {len(entries)} submissions with {len(controls)} controls → {batch}")
+    progress = (lambda done: activity.update(phase="scoring", scoring={
+        "batch": batch.name, "done": done, "total": len(entries), "runs": [Path(d).name for d in waiting]})
+    ) if activity is not None else (lambda done: None)
+    progress(0)
     with (batch / "batch.log").open("w") as out:
         proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT)
-        _follow(proc, batch / "output", len(entries), log)
+        _follow(proc, batch / "output", len(entries), log, progress)
     if proc.returncode == 2 and not (batch / "output/results.jsonl").is_file():
         raise CorpusError(f"batch setup failed; see {batch / 'batch.log'}")
 
@@ -132,7 +137,7 @@ def evaluate_experiment(root: Path, corpus: Corpus, log=print) -> Path | None:
     return batch
 
 
-def _follow(proc: subprocess.Popen, output: Path, total: int, log) -> None:
+def _follow(proc: subprocess.Popen, output: Path, total: int, log, progress=lambda done: None) -> None:
     """Reports progress from ServiceCraft's incremental summary.json."""
     last = -1
     while proc.poll() is None:
@@ -141,6 +146,7 @@ def _follow(proc: subprocess.Popen, output: Path, total: int, log) -> None:
         if done != last:
             last = done
             log(f"evaluated {done}/{total}")
+            progress(done)
     log(f"evaluated {_processed(output)}/{total} (exit {proc.returncode})")
 
 

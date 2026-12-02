@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
@@ -29,6 +30,7 @@ from inlumen_bench.events import read_events
 from inlumen_bench.jobs import RUN_LOG, JobBusy, Jobs, kill_run, read_log, run_cli, snapshot
 from inlumen_bench.methods import METHODS
 from inlumen_bench.metrics import categorize
+from inlumen_bench import activity
 from inlumen_bench.providers import PRESETS, Profile, load_profiles, remove_profile, routing_label, upsert_profile
 from inlumen_bench.runner import (REFERENCE, Experiment, create_experiment, delete_experiment, delete_runs,
                                   default_temperature, dependents, episode_state, make_conditions,
@@ -163,9 +165,18 @@ def start(kind: str, label: str, fn, *args) -> None:
 
 
 def stop(name: str) -> None:
-    if not jobs().stop(f"exp:{name}"):
-        # Nothing runs here (e.g. after a dashboard restart): clear what was left behind.
-        kill_run(None, RUNS / name, log=lambda m: None)
+    if jobs().stop(f"exp:{name}"):
+        return
+    root = RUNS / name
+    if activity.request_stop(root):
+        # Started elsewhere (the CLI, another container): it stops itself at its next heartbeat.
+        deadline = time.time() + activity.HEARTBEAT_S * 3
+        while time.time() < deadline and activity.current(root):
+            time.sleep(0.5)
+        if not activity.current(root):
+            return
+    # Nothing answers (e.g. after a dashboard restart): clear what was left behind.
+    kill_run(None, root, log=lambda m: None)
 
 
 # ---- experiments --------------------------------------------------------------
@@ -192,8 +203,11 @@ def experiments_page() -> None:
             counts[status] = counts.get(status, 0) + 1
         total = sum(counts.values())
         finished = sum(counts.get(k, 0) for k in FINISHED)
-        # Runs marked running without a dashboard job were started from the CLI.
-        state = ("▶ running" if is_running(name) or counts.get("running") else "✓ finished" if total and finished == total
+        # Runs marked running without a dashboard job, or a live claim, were started from the CLI.
+        claim = activity.current(RUNS / name)
+        state = ("▶ scoring" if claim and claim.get("phase") == "scoring"
+                 else "▶ running" if is_running(name) or counts.get("running") or claim
+                 else "✓ finished" if total and finished == total
                  else "⏸ paused" if finished or counts.get("stopped") else "○ not started")
         rows.append({"experiment": name, "phase": PHASE[exp.stage], "state": state,
                      "progress": finished / total if total else 0.0, "runs": total,
@@ -228,8 +242,9 @@ def experiments_page() -> None:
 
 
 def has_running_runs(name: str) -> bool:
-    """A dashboard job, or runs marked running (e.g. started from the CLI)."""
-    if is_running(name):
+    """A dashboard job, a live claim (a run or scoring started anywhere, see activity.py),
+    or runs marked running."""
+    if is_running(name) or activity.current(RUNS / name):
         return True
     return any((episode_state(p.parent) or {}).get("status") == "running"
                for p in (RUNS / name / "episodes").glob("*/episode.json"))
@@ -280,7 +295,11 @@ def experiment_detail(name: str) -> None:
     limit_names = {"max_cost_usd": "cost $", "max_seconds": "time (s)", "max_requests": "requests"}
     limits = ", ".join(f"{limit_names.get(k, k)} {v:g}" for k, v in exp.limits.items()) or "none"
     st.header(name, divider="gray")
-    st.markdown(f":blue-badge[{PHASE[exp.stage]}] " + (":green-badge[running]" if running else ""))
+    claim = activity.current(root)
+    badge = ("scoring" if claim and claim.get("phase") == "scoring" else "running") if running else ""
+    st.markdown(f":blue-badge[{PHASE[exp.stage]}] " + (f":green-badge[{badge}]" if badge else ""))
+    if claim and not is_running(name):
+        st.caption(f"Started outside this dashboard: {activity.describe(claim)}. Stop works from here too.")
     facts = {
         "Compositions": "from the requirements" if exp.stage == "design" else exp.design_source,
         "Methods": ", ".join(exp.methods) if exp.stage == "code" else "inlumen",
@@ -585,10 +604,18 @@ def live_progress(root: Path, name: str) -> None:
     counts, total = snap["counts"], snap["total"]
     finished = sum(counts.get(k, 0) for k in FINISHED)
     st.progress(finished / total if total else 0.0, text=f"{finished} of {total} runs finished")
+    claim = snap.get("activity")
+    scoring = (claim or {}).get("scoring") if (claim or {}).get("phase") == "scoring" else None
+    if scoring:
+        done, of = scoring.get("done", 0), scoring.get("total", 0)
+        st.progress(done / of if of else 0.0,
+                    text=f"Executing and scoring with ServiceCraft: {done} of {of} runs ({scoring.get('batch')}). "
+                         "Scores are written when the whole batch ends.")
     figures = {"Finished": finished, "Running": counts.get("running", 0),
                "Failed": counts.get("generation_failed", 0), "Infrastructure errors": counts.get("infra_error", 0)}
     if Experiment.load(root).stage == "code":
-        figures["Awaiting execution"] = counts.get("generated", 0)
+        executing = len(scoring.get("runs") or []) if scoring else 0
+        figures["Being executed" if executing else "Awaiting execution"] = counts.get("generated", 0)
     figures["Pending"] = counts.get("pending", 0) + counts.get("stopped", 0)
     for column, (label, value) in zip(st.columns(len(figures)), figures.items()):
         column.metric(label, value)
@@ -607,7 +634,8 @@ def live_progress(root: Path, name: str) -> None:
             st.code("\n".join(lines), language=None)
     # Refresh results and the run table when a run changes state.
     key = f"counts-{name}"
-    current = json.dumps(counts, sort_keys=True)
+    # A run or scoring starting or ending anywhere also refreshes the buttons (Resume, Stop).
+    current = json.dumps([counts, (claim or {}).get("token"), (claim or {}).get("phase")], sort_keys=True)
     previous = st.session_state.get(key)
     st.session_state[key] = current
     if previous is not None and previous != current:

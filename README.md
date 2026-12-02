@@ -54,7 +54,7 @@ scripts/bench-docker datasets fetch
 scripts/bench-docker setup
 scripts/bench-docker run pilot -c 016 --model openrouter:<model-id> -m inlumen -m direct -n 3
 ```
-After changing the code, rebuild with `docker compose build` (or `docker build -t inlumen-bench:0.3.11 .`).
+After changing the code, rebuild with `docker compose build` (or `docker build -t inlumen-bench:0.3.12 .`).
 
 ### Docker settings
 There is one `docker-compose.yml` for a laptop and a server; what differs goes in a
@@ -148,7 +148,16 @@ queue in the bench. With hosted APIs, raise the runs per model.
 
 Progress: the dashboard shows each running run's model, phase and request (with how
 long it has been waiting), and the experiment's log is kept in
-`runs/<experiment>/run.log`, with a summary line every 30 seconds.
+`runs/<experiment>/run.log`, with a summary line every 30 seconds. While ServiceCraft
+executes and scores the runs, a bar shows how many of the batch it has done; the scores
+appear when the whole batch ends.
+
+Every `bench run` and `bench evaluate` holds its experiment while it works
+(`runs/<experiment>/.activity.json`, with a heartbeat every 3 s), wherever it was started:
+the dashboard shows an experiment started from the command line as running or scoring,
+doesn't offer Resume or Execute pending for it, and its Stop button stops it too. A second
+run or scoring of a busy experiment is refused. A claim without a heartbeat for 30 s (a
+killed process) counts as gone.
 
 ## Native install
 Python 3.11+ (or [uv](https://docs.astral.sh/uv/)) and a running Docker engine.
