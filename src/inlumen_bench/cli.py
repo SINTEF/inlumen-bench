@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import atexit
+from contextlib import contextmanager
 import json
 import os
 import tempfile
@@ -52,6 +53,29 @@ def _corpus() -> Corpus:
 def _fail(message: str) -> None:
     console.print(f"[red]{message}[/red]")
     raise typer.Exit(2)
+
+
+@contextmanager
+def _claim(root: Path, command: str):
+    """Holds the experiment while this command works on it (see activity.py), or stops with
+    an error when another run or scoring of it is in progress."""
+    from .activity import ExperimentBusy, claim
+
+    def stop_requested() -> None:
+        # The dashboard asked for a stop: end this process, its containers and its runs.
+        from .activity import ACTIVITY_FILE
+        from .jobs import kill_containers, log_line, mark_stopped
+
+        killed, stopped = kill_containers(root), mark_stopped(root)
+        log_line(root, f"stopped from the dashboard: {killed} containers removed, {stopped} runs marked stopped")
+        (root / ACTIVITY_FILE).unlink(missing_ok=True)
+        os._exit(130)
+
+    try:
+        with claim(root, command, on_stop=stop_requested) as held:
+            yield held
+    except ExperimentBusy as exc:
+        _fail(str(exc))
 
 
 @app.command()
@@ -322,14 +346,16 @@ def run(
                                     method_options={"inlumen": {"repair_attempts": repairs}} if step == "code" else {})
         except (FileExistsError, ValueError, KeyError, CorpusError) as exc:
             _fail(str(exc))
-    todo = pending_episodes(root, exp)
-    total = len(exp.episodes())
-    console.print(f"{name} ({exp.stage}, {exp.design_source}): {total} episodes, {len(todo)} to run → {root}")
-    if todo:
-        with ProgressDisplay(len(todo), name, plain=plain):
-            run_experiment(root, corpus, workers=workers)
-    if evaluate and exp.stage == "code":
-        evaluate_experiment(root, corpus, log=lambda m: console.print(f"[dim]{m}[/dim]"))
+    with _claim(root, f"run {name}") as held:
+        todo = pending_episodes(root, exp)
+        total = len(exp.episodes())
+        console.print(f"{name} ({exp.stage}, {exp.design_source}): {total} episodes, {len(todo)} to run → {root}")
+        if todo:
+            held.update(phase="generating")
+            with ProgressDisplay(len(todo), name, plain=plain):
+                run_experiment(root, corpus, workers=workers)
+        if evaluate and exp.stage == "code":
+            evaluate_experiment(root, corpus, log=lambda m: console.print(f"[dim]{m}[/dim]"), activity=held)
     status(name)
 
 
@@ -338,7 +364,11 @@ def evaluate_cmd(name: str) -> None:
     """Score generated, not yet evaluated episodes with ServiceCraft."""
     from .evaluate import evaluate_experiment
 
-    evaluate_experiment(STATE["runs_dir"] / name, _corpus(), log=lambda m: console.print(f"[dim]{m}[/dim]"))
+    root = STATE["runs_dir"] / name
+    if not (root / "experiment.json").is_file():
+        _fail(f"No experiment named {name!r}")
+    with _claim(root, f"evaluate {name}") as held:
+        evaluate_experiment(root, _corpus(), log=lambda m: console.print(f"[dim]{m}[/dim]"), activity=held)
     status(name)
 
 

@@ -18,6 +18,8 @@ import traceback
 import uuid
 from pathlib import Path
 
+from .activity import ACTIVITY_FILE
+from .activity import current as current_activity
 from .config import bench_paths, resolve_data_dir, restore_owner
 from .events import Bus, read_events
 from .progress import ProgressTracker, request_text
@@ -105,6 +107,8 @@ def kill_run(proc: subprocess.Popen | None, experiment: Path, log=print) -> None
     killed = kill_containers(experiment)
     stopped = mark_stopped(experiment)
     shutil.rmtree(experiment / ".tmp", ignore_errors=True)
+    # The killed process can't release its claim (see activity.py).
+    (experiment / ACTIVITY_FILE).unlink(missing_ok=True)
     log(f"stopped: processes killed, {killed} containers removed, {stopped} episodes marked stopped")
 
 
@@ -213,4 +217,5 @@ def snapshot(root: Path) -> dict:
                "phase": v.phase, "step": v.detail,
                "request": request_text(v, now), "budget": v.budget, "elapsed_s": round(now - v.started, 1)}
               for v in tracker.active.values()]
-    return {"total": len(exp.episodes()), "counts": counts, "active": active}
+    return {"total": len(exp.episodes()), "counts": counts, "active": active,
+            "activity": current_activity(root)}
