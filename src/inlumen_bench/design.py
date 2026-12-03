@@ -134,6 +134,9 @@ def from_task_graph(graph: dict) -> dict:
     columns = {a["id"]: list(a.get("required_columns") or []) for a in graph.get("artifacts") or [] if a.get("id")}
     if any(columns.values()):
         design["artifact_columns"] = {k: v for k, v in columns.items() if v}
+    schemas = {a["id"]: a["schema"] for a in graph.get("artifacts") or [] if a.get("id") and a.get("schema")}
+    if schemas:  # Only with --output-spec reference: the JSON keys of each report.
+        design["artifact_schemas"] = schemas
     return design
 
 

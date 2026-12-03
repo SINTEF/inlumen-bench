@@ -300,6 +300,10 @@ def run(
     temperature: str = typer.Option(
         "auto", help="Temperature of every model request, for all methods: a number, `none` (the provider's "
                      "default) or `auto` (inLUMEN's default: 0.1 for --step code, none for --step design)."),
+    output_spec: str = typer.Option(
+        "none", "--output-spec", help="`reference`: tell every method the exact columns and JSON keys of each "
+                                      "output, taken from the oracle references. Report such runs apart from "
+                                      "the standard score. `none`: the task as published."),
     reasoning_effort: Optional[str] = typer.Option(
         None, help="Reasoning effort of every model request, for all methods (none, minimal, low, medium, high). "
                    "Unset: none is sent, and the model's or provider's default applies."),
@@ -341,7 +345,7 @@ def run(
                                     cases=corpus.resolve_cases(case) if case or design_from == "reference" else [],
                                     methods=method, models=model, repetitions=reps, seed=seed, limits=limits,
                                     conditions=conditions, runs_per_model=runs_per_model,
-                                    reasoning_effort=reasoning_effort or None,
+                                    reasoning_effort=reasoning_effort or None, output_spec=output_spec,
                                     temperature=(temperature if temperature == "auto" else None
                                                  if temperature == "none" else float(temperature)),
                                     method_options={"inlumen": {"repair_attempts": repairs}} if step == "code" else {})

@@ -37,6 +37,7 @@ from pathlib import Path
 
 from . import __version__
 from . import design_score, metrics
+from . import output_spec
 from .budget import Budget, BudgetExceeded, Limits
 from .contract import CONTRACT_VERSION, render
 from .corpus import TRACKS, Corpus
@@ -128,6 +129,9 @@ class Experiment:
     # OpenAI-style reasoning effort of every request ("none", "minimal", "low", "medium",
     # "high"); None sends none, so the model's or provider's default applies.
     reasoning_effort: str | None = None
+    # "reference": every method is told the exact shape of each output, taken from the oracle
+    # references (see output_spec). Reported apart from the standard score. "none": the task only.
+    output_spec: str = "none"
 
     @property
     def design_source(self) -> str:
@@ -270,6 +274,8 @@ def create_experiment(root: Path, corpus: Corpus, *, stage: str = "code", design
         raise FileExistsError(f"{root} already has an experiment; use `bench run --resume`")
     if stage not in STAGES:
         raise ValueError(f"Unknown step {stage!r}; use design or code")
+    if kwargs.get("output_spec", "none") not in output_spec.MODES:
+        raise ValueError(f"Unknown output spec {kwargs['output_spec']!r}; use one of {', '.join(output_spec.MODES)}")
     if kwargs.get("reasoning_effort") not in (None, *REASONING_EFFORTS):
         raise ValueError(f"Unknown reasoning effort {kwargs['reasoning_effort']!r}; "
                          f"use one of {', '.join(REASONING_EFFORTS)}")
@@ -497,6 +503,7 @@ def run_episode(root: Path, corpus: Corpus, exp: Experiment, ep: dict, profiles,
             "limits": dict(exp.limits),
             "temperature": exp.temperature,
             "reasoning_effort": exp.reasoning_effort,
+            "output_spec": exp.output_spec,
             "options": {**exp.method_options.get(ep["method"], {}), **(ep.get("condition_options") or {})},
             **({"name": ep["condition"]} if ep.get("condition") else {}),
         },
@@ -509,6 +516,8 @@ def run_episode(root: Path, corpus: Corpus, exp: Experiment, ep: dict, profiles,
     try:
         events.emit("phase_started", phase=phase)
         workspace = corpus.export(ep["case_id"], ep_dir / "workspace", ep["track"])
+        if exp.output_spec == "reference":
+            output_spec.apply(workspace, output_spec.reference_shapes(corpus.root, ep["case_id"]))
         contract_text, contract_sha = render(corpus, ep["case_id"], ep["track"])
         (ep_dir / "contract.md").write_text(contract_text)
         state["contract_sha256"] = contract_sha

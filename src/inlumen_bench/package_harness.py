@@ -168,13 +168,16 @@ def source_ids(design: dict, reserved: set[str]) -> dict[str, str]:
     return out
 
 
-def output_artifact(filename: str, port: str, required_columns: list[str] | None = None) -> dict:
-    """One declared output artifact; inLUMEN checks its required columns when the code runs."""
+def output_artifact(filename: str, port: str, required_columns: list[str] | None = None,
+                    schema: dict | None = None) -> dict:
+    """One declared output artifact; inLUMEN checks its required columns and JSON schema when the code runs."""
     from inlumen.contracts.artifact_contract import classify_artifact
 
     out = {"name": PurePosixPath(filename).stem, "filename": filename, "port": port, **classify_artifact(filename)}
     if required_columns:
         out["required_columns"] = list(required_columns)
+    if schema:
+        out["schema"] = schema
     return out
 
 
@@ -224,8 +227,9 @@ def canvas_graph(design: dict, names: dict[str, str], title: str = "", *, contra
         }
         if contracts:
             columns = design.get("artifact_columns") or {}
+            schemas = design.get("artifact_schemas") or {}
             data["implementation"] = {"output_artifacts": [
-                output_artifact(artifact, pid, columns.get(artifact))
+                output_artifact(artifact, pid, columns.get(artifact), schemas.get(artifact))
                 for pid, artifact in zip(out_ids, task["outputs"])]}
         nodes.append({"id": step, "data": data})
         for pid, item in zip(in_ids, task["inputs"]):

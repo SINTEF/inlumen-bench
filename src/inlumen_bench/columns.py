@@ -38,6 +38,9 @@ _add("Run", [
                         "sent (the provider's default)."),
     ("reasoning_effort", "", "Reasoning effort sent with every model request of the run (low, medium, high, ...); "
                              "empty when none was sent (the model's or provider's default)."),
+    ("output_spec", "", "What the method was told about the outputs: 'none' (the task as published) or "
+                        "'reference' (the exact columns and JSON keys of every output, taken from the oracle "
+                        "references; report apart from the standard score)."),
     ("replicate", "index", "Replicate number, from 0."),
     ("condition", "", "Experimental condition in words, e.g. 'contracts · repair ×3', 'ungrounded', 'baseline'."),
     ("composition_source", "", "Where the composition came from: 'prompt' (composed in this run), 'reference' "

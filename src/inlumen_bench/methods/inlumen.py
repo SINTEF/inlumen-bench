@@ -108,6 +108,27 @@ def _require_package():
             "pip install 'inlumen-bench[inlumen]' (see the README)")
 
 
+def artifact_rules(contract: str) -> list[str]:
+    """The runtime contract's rules on what artifacts contain (model serialization, finite JSON,
+    computed in the run), from its "Files" section.
+
+    The direct method reads the whole contract. inLUMEN writes Task packages, and the bench's
+    bridge takes care of the rest of the contract (Dagster assets, asset names, input and output
+    folders), so inLUMEN gets only these rules, which its code must follow itself.
+    """
+    match = re.search(r"^## Files\s*\n(.*?)(?=^## |\Z)", contract, re.S | re.M)
+    bullets = re.findall(r"^- (.+)$", match.group(1), re.M) if match else []
+    return [b for b in bullets if "SERVICECRAFT_" not in b]
+
+
+def with_artifact_rules(prompt: str, contract: str) -> str:
+    rules = artifact_rules(contract)
+    if not rules:
+        return prompt
+    return prompt.rstrip("\n") + "\n\n## Rules for the artifacts (runtime contract)\n\n" + "\n".join(
+        f"- {rule}" for rule in rules) + "\n"
+
+
 def installed_packages(contract: str) -> list[str]:
     """`name==version` lines from the contract's "Installed packages" block."""
     match = re.search(r"## Installed packages\s*```[a-z]*\n(.*?)```", contract, re.S)
@@ -492,7 +513,8 @@ class Inlumen(Method):
         model = BenchCodegenModel(ctx, counters)
         try:
             result = asyncio.run(generate(graph, model=model, sandbox=sandbox,
-                                          files=ctx.workspace / "inputs", instruction=ctx.prompt,
+                                          files=ctx.workspace / "inputs",
+                                          instruction=with_artifact_rules(ctx.prompt, ctx.contract),
                                           runtime=runtime, options=options))
         except LLMGenerationError as exc:
             # The model's reply was unusable (e.g. not one JSON object): the model failed, not the bench.

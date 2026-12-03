@@ -309,6 +309,7 @@ def experiment_detail(name: str) -> None:
         "Limits per run": limits,
         "Temperature": "provider default" if exp.temperature is None else f"{exp.temperature:g}",
         "Reasoning effort": exp.reasoning_effort or "provider default",
+        "Output spec": "exact shapes from the references" if exp.output_spec == "reference" else "the task only",
     }
     grid = st.columns(3)
     for i, (k, v) in enumerate(facts.items()):

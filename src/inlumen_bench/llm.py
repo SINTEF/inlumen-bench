@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import threading
 import time
 import uuid
@@ -24,6 +25,9 @@ from .providers import ModelRef, Profile
 APP_TITLE = "inlumen-bench"
 PROGRESS_INTERVAL_S = 1.0
 INFRA_RETRIES = 3
+# A rate limit (HTTP 429, e.g. a provider's tokens-per-minute quota) clears within a minute:
+# more tries, each waiting at least what the provider asks for.
+RATE_LIMIT_RETRIES = 8
 RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504}
 
 _semaphores: dict[str, threading.BoundedSemaphore] = {}
@@ -38,6 +42,19 @@ def _profile_slot(profile: Profile) -> threading.BoundedSemaphore:
             _semaphores[key] = threading.BoundedSemaphore(max(1, profile.max_parallel))
         return _semaphores[key]
 
+
+
+def _rate_limited(error: Exception | None) -> bool:
+    return "HTTP 429" in str(error or "")
+
+
+def retry_delay(attempt: int, error: Exception | None) -> float:
+    """Seconds before the next try: exponential backoff; for a rate limit at least 5 s, doubling,
+    and at least the `retry_after_seconds` (or Retry-After) the provider sent, up to 60 s."""
+    if not _rate_limited(error):
+        return min(60.0, 2**attempt + random.random())
+    asked = re.search(r'retry[_-]after(?:_seconds)?\\?"?\s*[:=]\s*"?(\d+(?:\.\d+)?)', str(error), re.I)
+    return min(60.0, max(5.0 * 2**attempt, float(asked.group(1)) if asked else 0.0) + random.random())
 
 class LLMError(Exception):
     pass
@@ -141,7 +158,8 @@ class LLMClient:
             body.setdefault(key, value)
 
         last_error: Exception | None = None
-        for attempt in range(INFRA_RETRIES + 1):
+        attempt = 0
+        while True:
             self.budget.check()
             request_id = uuid.uuid4().hex[:12]
             try:
@@ -149,12 +167,14 @@ class LLMClient:
                     return self._stream(body, request_id, purpose, attempt, parent_id, max_tokens)
             except _Retryable as exc:
                 last_error = exc.__cause__ or exc
-                if attempt == INFRA_RETRIES:
+                limited = _rate_limited(last_error)
+                if attempt >= (RATE_LIMIT_RETRIES if limited else INFRA_RETRIES):
                     break
-                delay = min(60.0, 2**attempt + random.random())
+                delay = retry_delay(attempt, last_error)
                 self.events.emit("log", level="warn", message=f"retrying in {delay:.0f}s: {last_error}")
                 time.sleep(delay)
-        raise LLMError(f"request failed after {INFRA_RETRIES + 1} tries: {last_error}")
+                attempt += 1
+        raise LLMError(f"request failed after {attempt + 1} tries: {last_error}")
 
     def _stream(self, body, request_id, purpose, attempt, parent_id, max_tokens) -> ChatResult:
         url = self.profile.base_url.rstrip("/") + "/chat/completions"
