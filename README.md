@@ -54,7 +54,7 @@ scripts/bench-docker datasets fetch
 scripts/bench-docker setup
 scripts/bench-docker run pilot -c 016 --model openrouter:<model-id> -m inlumen -m direct -n 3
 ```
-After changing the code, rebuild with `docker compose build` (or `docker build -t inlumen-bench:0.3.18 .`).
+After changing the code, rebuild with `docker compose build` (or `docker build -t inlumen-bench:0.3.19 .`).
 
 ### Docker settings
 There is one `docker-compose.yml` for a laptop and a server; what differs goes in a
@@ -424,6 +424,14 @@ sports cases share datasets with dev and measure new tasks on known data.
 
 An interactive terminal shows progress bars; otherwise progress is written as
 plain log lines. Experiments started from the CLI also appear in the dashboard.
+
+For manual checks against the ground truth, the dashboard downloads a run's pipeline outputs as
+a zip (run page, Execution tab), or those of every scored run of an experiment (the
+experiment's download bar). Each run's folder in the zip has `outputs/` (every file the
+pipeline wrote), `reference/` (the ground-truth file of each oracle check, at the same path as
+its output), `oracle-checks.json` (each check's result and, when it failed, the first
+difference found: columns, row count, row order or a value), and ServiceCraft's
+`result.json` and logs.
 
 Each run folder (`episodes/<run>/`) holds the exported workspace (all the method
 saw), the runtime contract it received, the submission, the traces and raw

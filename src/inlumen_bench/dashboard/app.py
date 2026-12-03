@@ -30,7 +30,7 @@ from inlumen_bench.events import read_events
 from inlumen_bench.jobs import RUN_LOG, JobBusy, Jobs, kill_run, read_log, run_cli, snapshot
 from inlumen_bench.methods import METHODS
 from inlumen_bench.metrics import categorize
-from inlumen_bench import activity, split
+from inlumen_bench import activity, outputs, split
 from inlumen_bench.providers import PRESETS, Profile, load_profiles, remove_profile, routing_label, upsert_profile
 from inlumen_bench.runner import (REFERENCE, Experiment, create_experiment, delete_experiment, delete_runs,
                                   default_temperature, dependents, episode_state, make_conditions,
@@ -264,6 +264,16 @@ def bulk_actions(bar, selected: list[str]) -> None:
                             icon=":material/description:", file_name="runs.columns.csv", mime="text/csv",
                             help="What every column means: the dashboard tables under the names they show, then each "
                                  "column of the runs download, with the links between the two.")
+    if not many:
+        root = RUNS / selected[0]
+        runs = [(r["run"], r["case"]) for r in rows if r.get("run") and r.get("case")]
+        if (root / "evaluation").is_dir():
+            bar.download_button(
+                "Outputs and reference files (zip)", icon=":material/folder_zip:",
+                data=lambda: outputs.experiment_zip(root, runs, corpus().root)[0],
+                file_name=f"{selected[0]}-outputs.zip", mime="application/zip", on_click="ignore",
+                help="One folder per scored run: the files its pipeline wrote, the ground-truth file of each "
+                     "oracle check next to them, and each check's result with the first difference found.")
     if many and running and bar.button(f"Stop {len(running)} running", icon=":material/stop_circle:"):
         for name in running:
             stop(name)
@@ -669,6 +679,7 @@ def run_detail(root: Path, exp: Experiment, run_id: str) -> None:
             run_implementation(ep_dir, state)
         with tabs["Execution"]:
             run_execution(state)
+            run_outputs_download(root, run_id, state)
     with tabs["Cost and time"]:
         run_cost(state)
     with tabs["Files"]:
@@ -829,6 +840,19 @@ def run_execution(state: dict) -> None:
                     + ("  \n" + "; ".join(ex.get("output_errors") or [])))
     st.caption(f"Outputs produced: {', '.join(ex.get('outputs_produced') or []) or 'none'} · Dagster steps "
                f"{secs(ex.get('dagster_step_seconds'))} · evaluation {secs(ex.get('evaluation_seconds'))}")
+
+
+def run_outputs_download(root: Path, run_id: str, state: dict) -> None:
+    if outputs.latest_try(root, run_id) is None:
+        return
+    case_id = state.get("case_id") or ""
+    st.download_button(
+        "Download outputs and reference files (zip)", icon=":material/folder_zip:",
+        data=lambda: outputs.run_zip(root, run_id, case_id, corpus().root) or b"",
+        file_name=f"{run_id}.outputs.zip", mime="application/zip", on_click="ignore",
+        help="Every file the pipeline wrote (outputs/), the ground-truth file of each oracle check at the same "
+             "path (reference/), each check's result with the first difference found (oracle-checks.json), "
+             "and ServiceCraft's result and logs.")
 
 
 def run_cost(state: dict) -> None:
