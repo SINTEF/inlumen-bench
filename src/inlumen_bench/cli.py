@@ -285,6 +285,9 @@ def run(
     design_model: list[str] = typer.Option(
         [], "--design-model", help="Step 2 from a design experiment: only its designs by these models."),
     case: list[str] = typer.Option([], "--case", "-c", help="Case ID or number; repeat. Default: all."),
+    split: Optional[str] = typer.Option(
+        None, "--split", help="Only the cases of the frozen split: `dev` (tune on these) or `test` (reported "
+                              "results only). Combines with --case: the cases in both."),
     method: list[str] = typer.Option(["inlumen"], "--method", "-m", help="Step 2: inlumen and/or direct."),
     model: list[str] = typer.Option([], "--model", help="profile:model; repeat for several."),
     reps: int = typer.Option(1, "--reps", "-n"),
@@ -304,9 +307,10 @@ def run(
         "none", "--output-spec", help="`reference`: tell every method the exact columns and JSON keys of each "
                                       "output, taken from the oracle references. Report such runs apart from "
                                       "the standard score. `none`: the task as published."),
-    reasoning_effort: Optional[str] = typer.Option(
-        None, help="Reasoning effort of every model request, for all methods (none, minimal, low, medium, high). "
-                   "Unset: none is sent, and the model's or provider's default applies."),
+    reasoning_effort: str = typer.Option(
+        "medium", help="Reasoning effort of every model request, for all methods (none, minimal, low, medium, high), "
+                       "or `default`: none is sent, and the model's or provider's default applies. Thinking models "
+                       "at their default effort (qwen3.8 on Cerebras) can spend the whole output limit reasoning."),
     grounding: str = typer.Option("on", help="Composition: metamodel grounding on, off or both (ablation)."),
     contracts: str = typer.Option("on", help="Implementation: explicit artifact contracts on, off or both."),
     repair: str = typer.Option("on", help="Implementation: the repair loop on, off or both."),
@@ -340,12 +344,19 @@ def run(
         conditions = make_conditions(step, grounding=levels[grounding], contracts=levels[contracts],
                                      repair=levels[repair], repairs=repairs)
         try:
+            cases = corpus.resolve_cases(case) if case or design_from == "reference" else []
+            if split:
+                from . import split as splits
+                keep = set(splits.cases(split))
+                cases = [c for c in (cases or corpus.resolve_cases([])) if c[:3] in keep]
+                if not cases:
+                    _fail(f"no case is both in --case and in the {split} split")
             exp = create_experiment(root, corpus, stage=step, design_from=design_from,
                                     design_models=design_model or None, name=name,
-                                    cases=corpus.resolve_cases(case) if case or design_from == "reference" else [],
-                                    methods=method, models=model, repetitions=reps, seed=seed, limits=limits,
+                                    cases=cases, methods=method, models=model, repetitions=reps, seed=seed, limits=limits,
                                     conditions=conditions, runs_per_model=runs_per_model,
-                                    reasoning_effort=reasoning_effort or None, output_spec=output_spec,
+                                    reasoning_effort=None if reasoning_effort == "default" else reasoning_effort,
+                                    output_spec=output_spec,
                                     temperature=(temperature if temperature == "auto" else None
                                                  if temperature == "none" else float(temperature)),
                                     method_options={"inlumen": {"repair_attempts": repairs}} if step == "code" else {})

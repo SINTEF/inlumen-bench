@@ -30,7 +30,7 @@ from inlumen_bench.events import read_events
 from inlumen_bench.jobs import RUN_LOG, JobBusy, Jobs, kill_run, read_log, run_cli, snapshot
 from inlumen_bench.methods import METHODS
 from inlumen_bench.metrics import categorize
-from inlumen_bench import activity
+from inlumen_bench import activity, split
 from inlumen_bench.providers import PRESETS, Profile, load_profiles, remove_profile, routing_label, upsert_profile
 from inlumen_bench.runner import (REFERENCE, Experiment, create_experiment, delete_experiment, delete_runs,
                                   default_temperature, dependents, episode_state, make_conditions,
@@ -970,7 +970,8 @@ def launch_page() -> None:
         st.caption(f"{len(designs)} compositions over {len(numbers)} cases: {', '.join(numbers) or '—'}")
     else:
         topologies = sorted({x["topology"] for x in cases if x["topology"]})
-        presets = [f"All {len(cases)} cases", "Pilot: 10 cases across categories and topologies",
+        presets = [f"All {len(cases)} cases", f"Dev split ({len(split.cases('dev'))} cases: tune on these)",
+                   f"Test split ({len(split.cases('test'))} cases: reported results only)", "Pilot: 10 cases across categories and topologies",
                    "Category A (rich domains, 001–013)", "Category B (sports and transportation)",
                    *[f"Topology: {t.replace('_', ' ')}" for t in topologies], "Custom list"]
         preset = st.selectbox("Selection", presets)
@@ -1023,7 +1024,7 @@ def launch_page() -> None:
                  "0.1 for code generation and none for the design agent.")
         temperature = float(temperature_value) if send_temperature else None
         effort = st.selectbox(
-            "Reasoning effort (all methods)", ["provider default", "none", "minimal", "low", "medium", "high"],
+            "Reasoning effort (all methods)", ["provider default", "none", "minimal", "low", "medium", "high"], index=4,
             help="Sent with every model request as `reasoning_effort`. Thinking models served at their highest "
                  "effort (qwen3.8 on Cerebras, for example) can spend the whole output limit reasoning and "
                  "never answer; a lower effort bounds the reasoning. Recorded with every run.")
@@ -1087,6 +1088,9 @@ def launch_page() -> None:
 def _pick_cases(preset: str, cases: list[dict]) -> list[str]:
     if preset.startswith("All"):
         return [c["number"] for c in cases]
+    if preset.startswith(("Dev split", "Test split")):
+        keep = set(split.cases(preset.split()[0].lower()))
+        return [c["number"] for c in cases if c["number"] in keep]
     if preset.startswith("Category A") or preset.startswith("Category B"):
         cat = preset.split()[1]
         return [c["number"] for c in cases if c["category"] == cat]

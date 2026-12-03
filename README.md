@@ -54,7 +54,7 @@ scripts/bench-docker datasets fetch
 scripts/bench-docker setup
 scripts/bench-docker run pilot -c 016 --model openrouter:<model-id> -m inlumen -m direct -n 3
 ```
-After changing the code, rebuild with `docker compose build` (or `docker build -t inlumen-bench:0.3.17 .`).
+After changing the code, rebuild with `docker compose build` (or `docker build -t inlumen-bench:0.3.18 .`).
 
 ### Docker settings
 There is one `docker-compose.yml` for a laptop and a server; what differs goes in a
@@ -381,8 +381,8 @@ Two request settings belong to the experiment and apply to every request of ever
 export has `temperature` and `reasoning_effort`:
 - **Temperature** (`--temperature`): by default inLUMEN's own, 0.1 for implementation
   (its code generator's default) and none for composition (its design agent sends none).
-- **Reasoning effort** (`--reasoning-effort none|minimal|low|medium|high`): sent as
-  `reasoning_effort`; unset sends none. Thinking models served at their highest effort can
+- **Reasoning effort** (`--reasoning-effort none|minimal|low|medium|high|default`): sent as
+  `reasoning_effort`; `medium` unless set (since 0.3.18), and `default` sends none. Thinking models served at their highest effort can
   spend the whole output limit reasoning and never answer: qwen3.8-27b on Cerebras (32,768
   output tokens at most) reasoned through all of them on every code request, and finished
   in about 2,500 reasoning tokens at `medium`.
@@ -411,6 +411,17 @@ bench export -o runs.csv      # one row per run of every experiment (or name som
 bench recompute               # recompute measures of existing runs (e.g. made by bench < 0.3)
 bench delete code-1 code-2    # remove experiment folders (asks first; -y to skip)
 ```
+### Dev and test split
+The cases are split once, in `src/inlumen_bench/splits/servicecraft-v1.json`: **dev** (26
+cases: 001–019, which were inspected during development, plus seven sports cases drawn as
+whole task groups) and **test** (74 cases: the other sports cases, all 46 transportation
+cases and 054). A case and its `_v2`, `_v3`… variants are always on the same side. Tune
+inLUMEN (prompts, rules, repair) only on dev; run test only for reported results.
+`bench run --split dev` (or `test`) picks a split's cases, together with `--case` if given;
+the Launch page has both as case selections, and the export has a `split` column.
+Transportation is never used for tuning, so its results measure a new domain; the test
+sports cases share datasets with dev and measure new tasks on known data.
+
 An interactive terminal shows progress bars; otherwise progress is written as
 plain log lines. Experiments started from the CLI also appear in the dashboard.
 

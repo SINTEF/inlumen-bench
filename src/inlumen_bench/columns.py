@@ -28,6 +28,8 @@ _add("Run", [
     ("phase", "", "composition (RQ1) or implementation (RQ2: implementation and execution)."),
     ("case", "", "ServiceCraft case identifier."),
     ("case_number", "", "First three digits of the case identifier."),
+    ("split", "", "dev or test in the frozen split servicecraft-v1: inLUMEN is tuned only on dev cases, and "
+                  "test cases are run only for reported results."),
     ("method", "", "inlumen (inLUMEN's agents) or direct (one-request baseline)."),
     ("model", "", "Model as endpoint profile:model name."),
     ("provider_pinned", "", "OpenRouter upstream provider all the run's requests were sent to (a preferred "
