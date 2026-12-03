@@ -75,3 +75,34 @@ def test_scoring_progress_is_reported_as_servicecraft_writes_its_summary(tmp_pat
     seen = []
     evaluate._follow(Proc(), output, 2, log=lambda m: None, progress=seen.append)
     assert seen == [1, 2]
+
+
+def test_batches_run_side_by_side_and_progress_adds_up(tmp_path, monkeypatch):
+    """Scoring runs several ServiceCraft batches at once and reports the entries done in all."""
+    import sys
+
+    monkeypatch.setattr(evaluate, "POLL_S", 0.02)
+    script = tmp_path / "fake_servicecraft.py"
+    script.write_text(
+        "import json, sys, time\n"
+        "from pathlib import Path\n"
+        "out = Path(sys.argv[sys.argv.index('--output') + 1]); out.mkdir(parents=True)\n"
+        "(out.parent / 'started').write_text(str(time.time()))\n"
+        "time.sleep(0.3)\n"
+        "(out / 'summary.json').write_text(json.dumps({'processed': 2}))\n")
+
+    class Corpus:
+        def evaluator_command(self, *args):
+            return [sys.executable, str(script), *args], None, str(tmp_path)
+
+    batches = []
+    for n in range(4):
+        batch = tmp_path / f"batch-{n:03d}"
+        batch.mkdir()
+        batches.append(batch)
+    seen = []
+    start = time.time()
+    evaluate._run_batches(Corpus(), batches, 4, 8, log=lambda m: None, progress=seen.append)
+    assert time.time() - start < 1.0  # four 0.3 s batches, not one after the other
+    assert seen[-1] == 8
+    assert all((b / "output" / "summary.json").is_file() for b in batches)

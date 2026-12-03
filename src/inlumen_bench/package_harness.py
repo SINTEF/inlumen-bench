@@ -44,6 +44,30 @@ def _run_dir():
     return _RUN["dir"]
 
 
+def _source_port(declared):
+    """The producer port an input reads: its `source_port`, or the one in its connection id."""
+    if declared.get("source_port"):
+        return declared["source_port"]
+    source = (declared.get("connection_id") or "").split("->")[0]
+    return source.split(":", 1)[1] if ":" in source else ""
+
+
+def _upstream_artifact(asset, declared, produced):
+    """The path of the upstream artifact an input reads.
+
+    Matched by file name, then by the producer's port, then by artifact name: inLUMEN
+    names a downstream input `<node>/<name>.<format or kind>`, which can differ from
+    the file name the producer declares (a directory output `model` is read as
+    `model.directory`). inLUMEN's own sandbox matches by port as well.
+    """
+    node = declared.get("source_node", "")
+    for key in (Path(declared["filename"]).name, f"port:{_source_port(declared)}",
+                f"name:{declared.get('name', '')}"):
+        if key in produced and not key.endswith(":"):
+            return produced[key]
+    raise FileNotFoundError(f"{asset}: {node} produced no artifact {Path(declared['filename']).name}")
+
+
 def _stage(asset, contract, inputs_dir, upstream):
     """Copies each declared input into the package's input folder; returns manifest entries."""
     entries = []
@@ -51,9 +75,7 @@ def _stage(asset, contract, inputs_dir, upstream):
         node = declared.get("source_node", "")
         name = Path(declared["filename"]).name
         if node in upstream:
-            if name not in upstream[node]:
-                raise FileNotFoundError(f"{asset}: {node} produced no artifact {name}")
-            origin = Path(upstream[node][name])
+            origin = Path(_upstream_artifact(asset, declared, upstream[node]))
         else:  # A Source step: one of the case's input files.
             origin = INPUT_DIR / name
         target = inputs_dir / declared["filename"]
@@ -69,7 +91,8 @@ def _stage(asset, contract, inputs_dir, upstream):
 def run_package(asset, main_path, manifest, upstream):
     """Runs one package; `upstream` maps upstream assets to {file name: path}.
 
-    Returns this asset's artifacts as {file name: path}, after copying each one
+    Returns this asset's artifacts as {file name: path}, also keyed `port:<port>` and
+    `name:<artifact name>`, after copying each one
     to SERVICECRAFT_OUTPUT_DIR under its declared name.
     """
     contract = manifest.get("data_contract") or {}
@@ -111,6 +134,9 @@ def run_package(asset, main_path, manifest, upstream):
             else:
                 shutil.copy2(path, OUTPUT_DIR / name)
             produced[name] = str(path)
+            for key in (f"port:{declared.get('port') or ''}", f"name:{declared.get('name') or ''}"):
+                if not key.endswith(":"):
+                    produced.setdefault(key, str(path))
         return produced
     except Exception:
         diagnostics = os.environ.get("BENCH_DIAGNOSTICS_DIR")
@@ -142,13 +168,16 @@ def source_ids(design: dict, reserved: set[str]) -> dict[str, str]:
     return out
 
 
-def output_artifact(filename: str, port: str, required_columns: list[str] | None = None) -> dict:
-    """One declared output artifact; inLUMEN checks its required columns when the code runs."""
+def output_artifact(filename: str, port: str, required_columns: list[str] | None = None,
+                    schema: dict | None = None) -> dict:
+    """One declared output artifact; inLUMEN checks its required columns and JSON schema when the code runs."""
     from inlumen.contracts.artifact_contract import classify_artifact
 
     out = {"name": PurePosixPath(filename).stem, "filename": filename, "port": port, **classify_artifact(filename)}
     if required_columns:
         out["required_columns"] = list(required_columns)
+    if schema:
+        out["schema"] = schema
     return out
 
 
@@ -198,8 +227,9 @@ def canvas_graph(design: dict, names: dict[str, str], title: str = "", *, contra
         }
         if contracts:
             columns = design.get("artifact_columns") or {}
+            schemas = design.get("artifact_schemas") or {}
             data["implementation"] = {"output_artifacts": [
-                output_artifact(artifact, pid, columns.get(artifact))
+                output_artifact(artifact, pid, columns.get(artifact), schemas.get(artifact))
                 for pid, artifact in zip(out_ids, task["outputs"])]}
         nodes.append({"id": step, "data": data})
         for pid, item in zip(in_ids, task["inputs"]):

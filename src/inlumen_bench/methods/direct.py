@@ -8,12 +8,21 @@ from .base import BUNDLE_INSTRUCTIONS, EpisodeContext, Method, MethodResult, par
 
 SYSTEM = """\
 You are an expert data engineer. Write executable local Dagster code that implements
-the task exactly as specified. Follow the runtime and submission contract precisely."""
+the task exactly as specified. Follow the runtime and submission contract precisely.
+
+Follow every value the task states exactly: split fractions, seeds, hyperparameters,
+thresholds, cluster counts, bin counts and names. Implement a standard operation with the
+library function that provides it, not a hand-written equivalent, so results are
+reproducible: for example scikit-learn's train_test_split(..., test_size=..., random_state=...,
+stratify=y) for a stratified split, StandardScaler, KMeans(n_clusters=..., random_state=...,
+n_init=...). Write tabular outputs in a deterministic row order: the order the task states;
+otherwise sorted by the entity identifier column (such as a *_id key), or by the grouping keys
+for aggregated tables."""
 
 
 class Direct(Method):
     name = "direct"
-    version = "1.1"
+    version = "1.2"
 
     def generate(self, ctx: EpisodeContext) -> MethodResult:
         user = [f"# Task\n\n{ctx.prompt}"]

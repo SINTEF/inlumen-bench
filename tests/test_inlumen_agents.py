@@ -137,7 +137,8 @@ def test_code_step_runs_inlumen_codegen_and_the_packages_run(tmp_path, monkeypat
     clean = runtime.run_package("clean", nodes / "clean_main.py", clean_manifest.MANIFEST, {})
     joined = runtime.run_package("join", nodes / "join_main.py", join_manifest.MANIFEST, {"clean": clean})
     assert os.getcwd() == cwd and "PIPELINE_OUTPUT_DIR" not in os.environ
-    assert sorted(clean) == ["clean.csv"] and sorted(joined) == ["joined.csv", "summary.json"]
+    files = lambda produced: sorted(k for k in produced if ":" not in k)  # without the port: and name: keys
+    assert files(clean) == ["clean.csv"] and files(joined) == ["joined.csv", "summary.json"]
     assert sorted(p.name for p in out.iterdir()) == ["clean.csv", "joined.csv", "summary.json"]
 
 

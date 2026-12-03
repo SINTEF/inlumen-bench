@@ -230,6 +230,7 @@ def run_row(experiment: str, row: dict) -> dict:
         "served_by": usage.get("served_by") or "",
         "temperature": c.get("temperature"),
         "reasoning_effort": c.get("reasoning_effort") or "",
+        "output_spec": c.get("output_spec") or "none",
         "replicate": row.get("repetition"),
         "condition": row.get("condition"), "composition_source": c.get("composition_source") or row.get("design"),
         "status": row.get("status"), "outcome": _outcome(row), "error": row.get("error") or "",

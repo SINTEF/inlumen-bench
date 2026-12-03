@@ -294,14 +294,20 @@ def run(
     max_requests: Optional[int] = typer.Option(None, help="Model requests per episode."),
     workers: int = typer.Option(2, help="Runs in parallel: the number of servers for runs (one Ollama per GPU), "
                                           "or else different models side by side."),
+    score_workers: int = typer.Option(4, "--score-workers", help="ServiceCraft batches (one per case) scored at the same time; 1 scores everything in one batch."),
     runs_per_model: int = typer.Option(
         1, help="Runs of one model at a time per server. Keep 1 for Ollama (one request per model at a time)."),
     temperature: str = typer.Option(
         "auto", help="Temperature of every model request, for all methods: a number, `none` (the provider's "
                      "default) or `auto` (inLUMEN's default: 0.1 for --step code, none for --step design)."),
-    reasoning_effort: Optional[str] = typer.Option(
-        None, help="Reasoning effort of every model request, for all methods (none, minimal, low, medium, high). "
-                   "Unset: none is sent, and the model's or provider's default applies."),
+    output_spec: str = typer.Option(
+        "none", "--output-spec", help="`reference`: tell every method the exact columns and JSON keys of each "
+                                      "output, taken from the oracle references. Report such runs apart from "
+                                      "the standard score. `none`: the task as published."),
+    reasoning_effort: str = typer.Option(
+        "medium", help="Reasoning effort of every model request, for all methods (none, minimal, low, medium, high), "
+                       "or `default`: none is sent, and the model's or provider's default applies. Thinking models "
+                       "at their default effort (qwen3.8 on Cerebras) can spend the whole output limit reasoning."),
     grounding: str = typer.Option("on", help="Composition: metamodel grounding on, off or both (ablation)."),
     contracts: str = typer.Option("on", help="Implementation: explicit artifact contracts on, off or both."),
     repair: str = typer.Option("on", help="Implementation: the repair loop on, off or both."),
@@ -335,12 +341,13 @@ def run(
         conditions = make_conditions(step, grounding=levels[grounding], contracts=levels[contracts],
                                      repair=levels[repair], repairs=repairs)
         try:
+            cases = corpus.resolve_cases(case) if case or design_from == "reference" else []
             exp = create_experiment(root, corpus, stage=step, design_from=design_from,
                                     design_models=design_model or None, name=name,
-                                    cases=corpus.resolve_cases(case) if case or design_from == "reference" else [],
-                                    methods=method, models=model, repetitions=reps, seed=seed, limits=limits,
+                                    cases=cases, methods=method, models=model, repetitions=reps, seed=seed, limits=limits,
                                     conditions=conditions, runs_per_model=runs_per_model,
-                                    reasoning_effort=reasoning_effort or None,
+                                    reasoning_effort=None if reasoning_effort == "default" else reasoning_effort,
+                                    output_spec=output_spec,
                                     temperature=(temperature if temperature == "auto" else None
                                                  if temperature == "none" else float(temperature)),
                                     method_options={"inlumen": {"repair_attempts": repairs}} if step == "code" else {})
@@ -355,12 +362,16 @@ def run(
             with ProgressDisplay(len(todo), name, plain=plain):
                 run_experiment(root, corpus, workers=workers)
         if evaluate and exp.stage == "code":
-            evaluate_experiment(root, corpus, log=lambda m: console.print(f"[dim]{m}[/dim]"), activity=held)
+            evaluate_experiment(root, corpus, log=lambda m: console.print(f"[dim]{m}[/dim]"), activity=held,
+                                workers=score_workers)
     status(name)
 
 
 @app.command("evaluate")
-def evaluate_cmd(name: str) -> None:
+def evaluate_cmd(
+    name: str,
+    score_workers: int = typer.Option(4, "--score-workers", help="ServiceCraft batches (one per case) scored at the same time; 1 scores everything in one batch."),
+) -> None:
     """Score generated, not yet evaluated episodes with ServiceCraft."""
     from .evaluate import evaluate_experiment
 
@@ -368,7 +379,8 @@ def evaluate_cmd(name: str) -> None:
     if not (root / "experiment.json").is_file():
         _fail(f"No experiment named {name!r}")
     with _claim(root, f"evaluate {name}") as held:
-        evaluate_experiment(root, _corpus(), log=lambda m: console.print(f"[dim]{m}[/dim]"), activity=held)
+        evaluate_experiment(root, _corpus(), log=lambda m: console.print(f"[dim]{m}[/dim]"), activity=held,
+                            workers=score_workers)
     status(name)
 
 

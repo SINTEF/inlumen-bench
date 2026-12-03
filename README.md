@@ -54,7 +54,7 @@ scripts/bench-docker datasets fetch
 scripts/bench-docker setup
 scripts/bench-docker run pilot -c 016 --model openrouter:<model-id> -m inlumen -m direct -n 3
 ```
-After changing the code, rebuild with `docker compose build` (or `docker build -t inlumen-bench:0.3.12 .`).
+After changing the code, rebuild with `docker compose build` (or `docker build -t inlumen-bench:0.3.21 .`).
 
 ### Docker settings
 There is one `docker-compose.yml` for a laptop and a server; what differs goes in a
@@ -184,7 +184,7 @@ authors' machine; it follows ServiceCraft's documented requalification workflow.
 ### Installing inLUMEN's agents
 The `inlumen` method imports [`inlumen-agents`](https://pypi.org/project/inlumen-agents/),
 which the `inlumen` extra installs from PyPI at the exact version pinned in
-`pyproject.toml` (currently `1.0.0`). The Docker image installs
+`pyproject.toml` (currently `1.0.2`). The Docker image installs
 the same extra. To benchmark another release, change the pin and rebuild.
 
 To try unreleased inLUMEN changes, install a checkout over the pinned release:
@@ -381,8 +381,8 @@ Two request settings belong to the experiment and apply to every request of ever
 export has `temperature` and `reasoning_effort`:
 - **Temperature** (`--temperature`): by default inLUMEN's own, 0.1 for implementation
   (its code generator's default) and none for composition (its design agent sends none).
-- **Reasoning effort** (`--reasoning-effort none|minimal|low|medium|high`): sent as
-  `reasoning_effort`; unset sends none. Thinking models served at their highest effort can
+- **Reasoning effort** (`--reasoning-effort none|minimal|low|medium|high|default`): sent as
+  `reasoning_effort`; `medium` unless set (since 0.3.18), and `default` sends none. Thinking models served at their highest effort can
   spend the whole output limit reasoning and never answer: qwen3.8-27b on Cerebras (32,768
   output tokens at most) reasoned through all of them on every code request, and finished
   in about 2,500 reasoning tokens at `medium`.
@@ -413,6 +413,14 @@ bench delete code-1 code-2    # remove experiment folders (asks first; -y to ski
 ```
 An interactive terminal shows progress bars; otherwise progress is written as
 plain log lines. Experiments started from the CLI also appear in the dashboard.
+
+For manual checks against the ground truth, the dashboard downloads a run's pipeline outputs as
+a zip (run page, Execution tab), or those of every scored run of an experiment (the
+experiment's download bar). Each run's folder in the zip has `outputs/` (every file the
+pipeline wrote), `reference/` (the ground-truth file of each oracle check, at the same path as
+its output), `oracle-checks.json` (each check's result and, when it failed, the first
+difference found: columns, row count, row order or a value), and ServiceCraft's
+`result.json` and logs.
 
 Each run folder (`episodes/<run>/`) holds the exported workspace (all the method
 saw), the runtime contract it received, the submission, the traces and raw
