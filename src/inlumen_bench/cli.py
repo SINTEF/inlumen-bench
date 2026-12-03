@@ -285,9 +285,6 @@ def run(
     design_model: list[str] = typer.Option(
         [], "--design-model", help="Step 2 from a design experiment: only its designs by these models."),
     case: list[str] = typer.Option([], "--case", "-c", help="Case ID or number; repeat. Default: all."),
-    split: Optional[str] = typer.Option(
-        None, "--split", help="Only the cases of the frozen split: `dev` (tune on these) or `test` (reported "
-                              "results only). Combines with --case: the cases in both."),
     method: list[str] = typer.Option(["inlumen"], "--method", "-m", help="Step 2: inlumen and/or direct."),
     model: list[str] = typer.Option([], "--model", help="profile:model; repeat for several."),
     reps: int = typer.Option(1, "--reps", "-n"),
@@ -345,12 +342,6 @@ def run(
                                      repair=levels[repair], repairs=repairs)
         try:
             cases = corpus.resolve_cases(case) if case or design_from == "reference" else []
-            if split:
-                from . import split as splits
-                keep = set(splits.cases(split))
-                cases = [c for c in (cases or corpus.resolve_cases([])) if c[:3] in keep]
-                if not cases:
-                    _fail(f"no case is both in --case and in the {split} split")
             exp = create_experiment(root, corpus, stage=step, design_from=design_from,
                                     design_models=design_model or None, name=name,
                                     cases=cases, methods=method, models=model, repetitions=reps, seed=seed, limits=limits,

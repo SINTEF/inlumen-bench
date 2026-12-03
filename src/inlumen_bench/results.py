@@ -17,7 +17,6 @@ import statistics
 from math import comb
 from pathlib import Path
 
-from . import split
 from .metrics import EVALUATION_STAGES, FAILURE_CATEGORIES, STATIC_TOOLS
 from .runner import Experiment, episode_state
 
@@ -226,7 +225,6 @@ def run_row(experiment: str, row: dict) -> dict:
         "experiment": experiment, "run": row.get("id"),
         "phase": "composition" if row.get("stage") == "design" else "implementation",
         "case": row.get("case_id"), "case_number": str(row.get("case_id", ""))[:3],
-        "split": split.of(row.get("case_id") or ""),
         "method": row.get("method"), "model": row.get("model"),
         "provider_pinned": ", ".join((c.get("provider_routing") or {}).get("only") or []),
         "served_by": usage.get("served_by") or "",

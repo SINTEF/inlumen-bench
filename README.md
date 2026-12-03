@@ -54,7 +54,7 @@ scripts/bench-docker datasets fetch
 scripts/bench-docker setup
 scripts/bench-docker run pilot -c 016 --model openrouter:<model-id> -m inlumen -m direct -n 3
 ```
-After changing the code, rebuild with `docker compose build` (or `docker build -t inlumen-bench:0.3.19 .`).
+After changing the code, rebuild with `docker compose build` (or `docker build -t inlumen-bench:0.3.20 .`).
 
 ### Docker settings
 There is one `docker-compose.yml` for a laptop and a server; what differs goes in a
@@ -411,17 +411,6 @@ bench export -o runs.csv      # one row per run of every experiment (or name som
 bench recompute               # recompute measures of existing runs (e.g. made by bench < 0.3)
 bench delete code-1 code-2    # remove experiment folders (asks first; -y to skip)
 ```
-### Dev and test split
-The cases are split once, in `src/inlumen_bench/splits/servicecraft-v1.json`: **dev** (26
-cases: 001–019, which were inspected during development, plus seven sports cases drawn as
-whole task groups) and **test** (74 cases: the other sports cases, all 46 transportation
-cases and 054). A case and its `_v2`, `_v3`… variants are always on the same side. Tune
-inLUMEN (prompts, rules, repair) only on dev; run test only for reported results.
-`bench run --split dev` (or `test`) picks a split's cases, together with `--case` if given;
-the Launch page has both as case selections, and the export has a `split` column.
-Transportation is never used for tuning, so its results measure a new domain; the test
-sports cases share datasets with dev and measure new tasks on known data.
-
 An interactive terminal shows progress bars; otherwise progress is written as
 plain log lines. Experiments started from the CLI also appear in the dashboard.
 
