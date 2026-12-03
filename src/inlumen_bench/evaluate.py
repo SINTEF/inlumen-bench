@@ -19,6 +19,7 @@ from .metrics import execution_summary, static_summary
 from .runner import Experiment, _write_state, episode_state, record_usage
 
 POLL_S = 2.0
+SCORE_WORKERS = 4  # Each ServiceCraft container may use 1 GB and one CPU.
 
 
 def entry_id(episode_id: str) -> str:
@@ -26,8 +27,12 @@ def entry_id(episode_id: str) -> str:
     return re.sub(r"[^A-Za-z0-9_-]", "_", episode_id)
 
 
-def evaluate_experiment(root: Path, corpus: Corpus, log=print, activity=None) -> Path | None:
-    """`activity` (an activity.Claim) receives the phase and ServiceCraft's progress, for the dashboard."""
+def evaluate_experiment(root: Path, corpus: Corpus, log=print, activity=None,
+                        workers: int = SCORE_WORKERS) -> Path | None:
+    """Scores the generated episodes; returns the last batch folder.
+
+    `activity` (an activity.Claim) receives the phase and ServiceCraft's progress, for the
+    dashboard. `workers`: how many ServiceCraft batches (one per case) run at the same time."""
     exp = Experiment.load(root)
     ensure_images(corpus, log)
     registry = corpus.registry(qualified=True)
@@ -78,34 +83,84 @@ def evaluate_experiment(root: Path, corpus: Corpus, log=print, activity=None) ->
 
     batches = root / "evaluation"
     batches.mkdir(exist_ok=True)
-    batch = batches / f"batch-{len(list(batches.glob('batch-*'))) + 1:03d}"
-    batch.mkdir()
-    profiles = {name: prof for name, prof in registry["profiles"].items()
-                if name in {c["profile"] for c in controls.values()}}
-    manifest = {
-        "schema_version": "servicecraft.experiment@1",
-        "profiles": profiles,
-        "controls": controls,
-        "entries": entries,
-        "infrastructure_retries": 1,
-    }
-    (batch / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    # One batch per case, several at a time: ServiceCraft scores a batch one entry after
+    # the other, and each case needs its control once anyway. workers=1: one batch, as before.
+    if workers <= 1:
+        groups = [entries]
+    else:
+        by_case: dict[str, list] = {}
+        for entry in entries:
+            by_case.setdefault(entry["control"], []).append(entry)
+        groups = list(by_case.values())
+    first = len(list(batches.glob("batch-*"))) + 1
+    jobs = []
+    for offset, group in enumerate(groups):
+        batch = batches / f"batch-{first + offset:03d}"
+        batch.mkdir()
+        used = {e["control"] for e in group}
+        group_controls = {k: v for k, v in controls.items() if k in used}
+        profiles = {name: prof for name, prof in registry["profiles"].items()
+                    if name in {c["profile"] for c in group_controls.values()}}
+        manifest = {
+            "schema_version": "servicecraft.experiment@1",
+            "profiles": profiles,
+            "controls": group_controls,
+            "entries": group,
+            "infrastructure_retries": 1,
+        }
+        (batch / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        jobs.append((batch, group))
 
     events = {Path(d).name: EventLog(Path(d) / "events.jsonl", Path(d).name) for d in waiting}
     for ev in events.values():
         ev.emit("phase_started", phase="evaluate")
-    cmd, env, cwd = corpus.evaluator_command("batch", str(batch / "manifest.json"), "--output", str(batch / "output"))
-    log(f"evaluating {len(entries)} submissions with {len(controls)} controls → {batch}")
+    label = jobs[0][0].name if len(jobs) == 1 else f"{jobs[0][0].name}–{jobs[-1][0].name[6:]}"
+    log(f"evaluating {len(entries)} submissions with {len(controls)} controls in {len(jobs)} "
+        f"batch{'es' if len(jobs) > 1 else ''}, {min(workers, len(jobs)) or 1} at a time → {batches}/{label}")
     progress = (lambda done: activity.update(phase="scoring", scoring={
-        "batch": batch.name, "done": done, "total": len(entries), "runs": [Path(d).name for d in waiting]})
+        "batch": label, "done": done, "total": len(entries), "runs": [Path(d).name for d in waiting]})
     ) if activity is not None else (lambda done: None)
     progress(0)
-    with (batch / "batch.log").open("w") as out:
-        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT)
-        _follow(proc, batch / "output", len(entries), log, progress)
-    if proc.returncode == 2 and not (batch / "output/results.jsonl").is_file():
-        raise CorpusError(f"batch setup failed; see {batch / 'batch.log'}")
+    _run_batches(corpus, [batch for batch, _ in jobs], max(1, workers), len(entries), log, progress)
 
+    for batch, group in jobs:
+        _record(batch, {by_entry[e["id"]] for e in group}, waiting, by_entry, events)
+    return jobs[-1][0]
+
+
+def _run_batches(corpus: Corpus, batches: list[Path], workers: int, total: int, log, progress) -> None:
+    """Runs ServiceCraft on each batch, `workers` at a time, and reports the entries scored so far."""
+    queue, running, finished, last = list(batches), {}, [], -1
+    try:
+        while queue or running:
+            while queue and len(running) < workers:
+                batch = queue.pop(0)
+                cmd, env, cwd = corpus.evaluator_command("batch", str(batch / "manifest.json"),
+                                                         "--output", str(batch / "output"))
+                out = (batch / "batch.log").open("w")
+                running[batch] = (subprocess.Popen(cmd, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT), out)
+            time.sleep(POLL_S)
+            for batch, (proc, out) in list(running.items()):
+                if proc.poll() is not None:
+                    out.close()
+                    del running[batch]
+                    finished.append(batch)
+                    if proc.returncode == 2 and not (batch / "output/results.jsonl").is_file():
+                        raise CorpusError(f"batch setup failed; see {batch / 'batch.log'}")
+            done = sum(_processed(b / "output") for b in [*finished, *running])
+            if done != last:
+                last = done
+                log(f"evaluated {done}/{total}")
+                progress(done)
+    finally:
+        for proc, out in running.values():
+            proc.kill()
+            out.close()
+    log(f"evaluated {sum(_processed(b / 'output') for b in batches)}/{total}")
+
+
+def _record(batch: Path, episode_ids: set[str], waiting: list[Path], by_entry: dict, events: dict) -> None:
+    """Writes one batch's ServiceCraft results into its episodes."""
     rows = {}
     results = batch / "output/results.jsonl"
     if results.is_file():
@@ -114,6 +169,8 @@ def evaluate_experiment(root: Path, corpus: Corpus, log=print, activity=None) ->
             eid = row.get("id") or row.get("entry_id")
             rows[by_entry.get(eid, eid)] = row
     for ep_dir in waiting:
+        if ep_dir.name not in episode_ids:
+            continue
         state = episode_state(ep_dir)
         row = rows.get(ep_dir.name)
         if row is None:
@@ -134,7 +191,6 @@ def evaluate_experiment(root: Path, corpus: Corpus, log=print, activity=None) ->
         events[ep_dir.name].emit("phase_finished", phase="evaluate", scores=row.get("scores"))
         record_usage(ep_dir, state)
         _write_state(ep_dir, state)
-    return batch
 
 
 def _follow(proc: subprocess.Popen, output: Path, total: int, log, progress=lambda done: None) -> None:

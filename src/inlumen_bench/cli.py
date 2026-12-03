@@ -294,6 +294,7 @@ def run(
     max_requests: Optional[int] = typer.Option(None, help="Model requests per episode."),
     workers: int = typer.Option(2, help="Runs in parallel: the number of servers for runs (one Ollama per GPU), "
                                           "or else different models side by side."),
+    score_workers: int = typer.Option(4, "--score-workers", help="ServiceCraft batches (one per case) scored at the same time; 1 scores everything in one batch."),
     runs_per_model: int = typer.Option(
         1, help="Runs of one model at a time per server. Keep 1 for Ollama (one request per model at a time)."),
     temperature: str = typer.Option(
@@ -355,12 +356,16 @@ def run(
             with ProgressDisplay(len(todo), name, plain=plain):
                 run_experiment(root, corpus, workers=workers)
         if evaluate and exp.stage == "code":
-            evaluate_experiment(root, corpus, log=lambda m: console.print(f"[dim]{m}[/dim]"), activity=held)
+            evaluate_experiment(root, corpus, log=lambda m: console.print(f"[dim]{m}[/dim]"), activity=held,
+                                workers=score_workers)
     status(name)
 
 
 @app.command("evaluate")
-def evaluate_cmd(name: str) -> None:
+def evaluate_cmd(
+    name: str,
+    score_workers: int = typer.Option(4, "--score-workers", help="ServiceCraft batches (one per case) scored at the same time; 1 scores everything in one batch."),
+) -> None:
     """Score generated, not yet evaluated episodes with ServiceCraft."""
     from .evaluate import evaluate_experiment
 
@@ -368,7 +373,8 @@ def evaluate_cmd(name: str) -> None:
     if not (root / "experiment.json").is_file():
         _fail(f"No experiment named {name!r}")
     with _claim(root, f"evaluate {name}") as held:
-        evaluate_experiment(root, _corpus(), log=lambda m: console.print(f"[dim]{m}[/dim]"), activity=held)
+        evaluate_experiment(root, _corpus(), log=lambda m: console.print(f"[dim]{m}[/dim]"), activity=held,
+                            workers=score_workers)
     status(name)
 
 
