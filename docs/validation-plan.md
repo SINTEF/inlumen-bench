@@ -2,6 +2,11 @@
 
 Status: built in bench 0.4.0 (2026-12-07): `bench rescore`.
 
+Names used in the dashboard and README: `specified` = **requested content matches** (and
+`complete_specified` = **fully successful (requested content)**); `functional` = **same data flow**;
+ServiceCraft's oracle = **exact match** (and complete success = **fully successful (exact)**); the
+strict composition score = **same structure**.
+
 ## Why
 
 ServiceCraft's scores compare a run with one reference solution, in exact form:

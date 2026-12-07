@@ -93,20 +93,20 @@ _add("RQ1 composition", [
                                  "the composition / reference dependencies."),
     ("binding_recall", "0–1", "Required inputs: reference (component ← input file) bindings found on the mapped "
                               "component / reference bindings."),
-    ("design_correct", "0/1", "Complete design correctness: every component maps one to one, no extra "
-                              "components, every reference dependency found and no extra dependencies."),
-    ("lineage_dependency_recall", "0–1", "Functional level: (reference artifact ← upstream artifact) pairs whose "
-                                         "artifact's generated producer reads the upstream artifact directly, "
-                                         "through extra steps only, or as its own output (merged) / all such pairs."),
-    ("lineage_binding_recall", "0–1", "Functional level: (reference artifact ← input file) pairs found as in "
+    ("design_correct", "0/1", "Same structure: every component maps one to one, no extra components, every "
+                              "reference dependency found and no extra dependencies."),
+    ("lineage_dependency_recall", "0–1", "Data-flow dependencies: (reference output ← upstream output) pairs whose "
+                                         "output's component reads the upstream output directly, through extra "
+                                         "steps only, or writes it itself (merged) / all such pairs."),
+    ("lineage_binding_recall", "0–1", "Data-flow inputs: (reference output ← input file) pairs found as in "
                                       "'lineage_dependency_recall' / all such pairs."),
-    ("functional_correct", "0/1", "Functionally correct composition: every reference artifact written, every "
-                                  "lineage pair found, no artifact depending on one computed after it or on an "
-                                  "independent branch, no merge of independent branches, no cycle. Extra, merged "
-                                  "(along a chain) and split components are allowed. Provisional."),
-    ("functional_method", "", "Version of the functional rule."),
-    ("missing_lineage", "count", "Lineage pairs not found."),
-    ("unsound_lineage", "count", "Dependencies on artifacts computed after, or on an independent branch."),
+    ("functional_correct", "0/1", "Same data flow: every reference output written, every data-flow pair found, "
+                                  "nothing depending on a later output or on an independent branch, no merge of "
+                                  "independent branches, no cycle. Extra steps, steps merged along a chain and "
+                                  "split steps are allowed. Provisional."),
+    ("functional_method", "", "Version of the same-data-flow rule."),
+    ("missing_lineage", "count", "Data-flow pairs not found (data not reaching the output)."),
+    ("unsound_lineage", "count", "Wrong dependencies: on an output computed later, or on an independent branch."),
     ("missing_components", "count", "Reference components with no match."),
     ("extra_components", "count", "Generated components that match no reference component."),
     ("split_components", "count", "Reference components matched by several generated components."),
@@ -157,16 +157,16 @@ _add(f"RQ2 execution ({SC})", [
     ("behaviorally_correct", "0/1", "Stage 6 passed."),
     ("complete_success", "0/1", "All six stages passed."),
 ])
-_add("Outputs at the specified level", [
-    ("specified_outputs_compared", "count", "Oracle outputs compared on what the task specifies."),
-    ("specified_outputs_matching", "count", "Outputs whose specified columns (CSV) or keys (JSON) are present and "
-                                            "match the reference within tolerance; extra columns and keys allowed, "
-                                            "rows compared as a set unless the prompt states an order."),
-    ("unspecified_columns_found", "count", "Diagnostic, never counted: unspecified reference columns whose values "
-                                           "the output holds, under the same or another name."),
-    ("specified_correct", "0/1", "Every oracle output matches at the specified level."),
-    ("complete_specified", "0/1", "Stages 1–5 passed and every output matches at the specified level "
-                                  "(complete success with the oracle at the specified level)."),
+_add("Outputs compared on requested content", [
+    ("specified_outputs_compared", "count", "Output files compared with the reference on requested content."),
+    ("specified_outputs_matching", "count", "Output files holding the columns (CSV) or keys (JSON) the task asks "
+                                            "for, with the reference's values within tolerance; extra columns and "
+                                            "keys allowed, row order counted only when the prompt asks for one."),
+    ("unspecified_columns_found", "count", "Diagnostic, never counted: reference columns the task doesn't ask for "
+                                           "whose values the output holds, under the same or another name."),
+    ("specified_correct", "0/1", "Requested content matches: every output file matches on requested content."),
+    ("complete_specified", "0/1", "Fully successful (requested content): stages 1–5 passed and every output file "
+                                  "matches on requested content."),
 ])
 _static = [
     ("static_files", "count", "Python files measured (the whole submission)."),
@@ -275,19 +275,19 @@ TABLES: dict[str, list[tuple[str, str, str, str]]] = {
          "dependencies whose two ends match one-to-one and are connected in the composition."),
         ("bindings found", "binding_recall", "%", "Mean, over valid compositions, of the share of the reference's "
          "(component, input file) pairs found: a matched component reads the same input file."),
-        ("fully correct", "design_correct", "%", "Share of VALID compositions that are fully correct: every "
-         "reference component matches one-to-one, same number of components, every reference dependency found "
-         "and no extra dependency. Bindings are not part of it. Multiply by 'valid composition' for the share of "
-         "finished runs."),
-        ("lineage dependencies", "lineage_dependency_recall", "%", "Functional level: mean, over valid "
-         "compositions, of the share of the reference's (artifact ← upstream artifact) pairs found, directly, "
-         "through extra steps only, or within a merged component."),
-        ("lineage bindings", "lineage_binding_recall", "%", "Functional level: as 'lineage dependencies' for "
-         "(artifact ← input file) pairs."),
-        ("functionally correct", "functional_correct", "%", "Share of VALID compositions with the same data lineage "
-         "as the reference: every artifact written, every lineage pair found, no dependency on a later artifact or "
-         "an independent branch, no cycle. Extra, merged (along a chain) and split components are allowed. "
-         "Provisional."),
+        ("same structure", "design_correct", "%", "Share of VALID compositions with the same structure as the "
+         "reference: exactly its components, one for one, and exactly its dependencies. An extra step or two steps "
+         "merged into one makes it fail. Which input each component reads is not part of it. Multiply by 'valid "
+         "composition' for the share of finished runs."),
+        ("data-flow dependencies", "lineage_dependency_recall", "%", "Mean, over valid compositions, of the share "
+         "of the reference's (output ← upstream output) pairs found in the composition: the component writing the "
+         "output reads the upstream output directly, through extra steps only, or writes it itself (merged)."),
+        ("data-flow inputs", "lineage_binding_recall", "%", "As 'data-flow dependencies' for (output ← input file) "
+         "pairs."),
+        ("same data flow", "functional_correct", "%", "Share of VALID compositions with the same data flow as the "
+         "reference: every output written and computed from the same data (all data-flow pairs found), nothing "
+         "depending on a later output or on an independent branch, no cycle. Extra steps, steps merged along a "
+         "chain and split steps are allowed. Provisional."),
         ("tool calls / run", "composition_tool_calls", "count", "Mean tool calls of the design "
          "agent per run. Ungrounded: 1 (one request)."),
     ],
@@ -313,19 +313,20 @@ TABLES: dict[str, list[tuple[str, str, str, str]]] = {
         ("outputs valid", "output_contract_valid", "%", f"{_RATE.capitalize()} whose intermediate and final "
          "outputs all passed ServiceCraft's output contracts: existence, size, format, required CSV "
          "columns and row counts, finite JSON and required keys (stage 5, contracts)."),
-        ("outputs as expected", "behaviorally_correct", "%", f"{_RATE.capitalize()} whose outputs match "
-         "ServiceCraft's private expected outputs within atol = rtol = 1e-6, the tolerance of every case "
-         "(stage 6, oracle)."),
-        ("complete success", "complete_success", "%", f"{_RATE.capitalize()} that passed all six ServiceCraft "
-         "stages: submission, static, definition graph, execution, contracts, oracle."),
-        ("outputs as specified", "specified_correct", "%", f"{_RATE.capitalize()} whose outputs all match the "
-         "reference on what the task specifies: the required columns and keys plus those the prompt names for the "
-         "output; extra columns and keys allowed; rows as a set unless the prompt states an order."),
-        ("complete (specified)", "complete_specified", "%", f"{_RATE.capitalize()} that passed stages 1–5 and "
-         "whose outputs all match at the specified level."),
-        ("specified outputs matching", "specified_outputs_matching", "%", "All outputs matching at the specified "
-         "level / all outputs compared, over scored runs."),
-        ("mean ± std", "complete_success", "%", "Complete success computed per replicate (over the cases), then "
+        ("exact match", "behaviorally_correct", "%", f"{_RATE.capitalize()} whose output files are all identical "
+         "to ServiceCraft's reference files: same columns in the same order, same rows in the same order, same JSON "
+         "keys (even those the task never asks for), numbers within atol = rtol = 1e-6 (stage 6, oracle). "
+         "ServiceCraft's official score."),
+        ("fully successful (exact)", "complete_success", "%", f"{_RATE.capitalize()} that passed all six ServiceCraft "
+         "stages: submission, static, definition graph, execution, contracts, exact match. The official score."),
+        ("requested content matches", "specified_correct", "%", f"{_RATE.capitalize()} whose output files all hold "
+         "what the task asks for, with the reference's values: the required columns and keys plus those the prompt "
+         "names for the file. Extra columns and keys are fine; row order counts only when the prompt asks for one."),
+        ("fully successful (requested content)", "complete_specified", "%", f"{_RATE.capitalize()} that passed "
+         "stages 1–5 and whose output files all match on requested content."),
+        ("output files matching requested content", "specified_outputs_matching", "%", "Output files matching on "
+         "requested content / output files compared, over all scored runs (one run has several output files)."),
+        ("mean ± std", "complete_success", "%", "Fully successful (exact) computed per replicate (over the cases), then "
          "mean and standard deviation across replicates."),
         ("pass@1", "complete_success", "%", "Unbiased pass@1 per case over its replicates (Chen et al., 2021), "
          "averaged over cases."),
@@ -337,13 +338,13 @@ TABLES: dict[str, list[tuple[str, str, str, str]]] = {
         ("cost", "cost_usd", "USD", "Total cost of all runs, failed ones included. '+ ?' when some requests "
          "reported no cost (local models report none)."),
         ("cost / run", "cost_usd", "USD", "Total cost divided by the scheduled runs."),
-        ("cost / success", "cost_usd", "USD", "Total cost divided by the runs with complete success."),
+        ("cost / success", "cost_usd", "USD", "Total cost divided by the runs fully successful (exact)."),
         ("cost / valid composition", "cost_usd", "USD", "Composition experiments: total cost divided by the runs "
          "with a valid composition."),
         ("tokens / run", "input_tokens, output_tokens", "tokens", "Mean input plus output tokens per run, failed "
          "runs included."),
-        ("tokens / success", "input_tokens, output_tokens", "tokens", "All tokens divided by the runs with "
-         "complete success."),
+        ("tokens / success", "input_tokens, output_tokens", "tokens", "All tokens divided by the runs "
+         "fully successful (exact)."),
         ("tokens / valid composition", "input_tokens, output_tokens", "tokens", "Composition experiments: all "
          "tokens divided by the runs with a valid composition."),
         ("median construction", "construction_seconds", "s", "Median time to build the pipeline: composition, "
@@ -357,7 +358,7 @@ TABLES: dict[str, list[tuple[str, str, str, str]]] = {
         ("complexity", "ref_level", "", "Complexity of the reference composition by its number of components: "
                                         "low ≤ 4, medium 5–6, high ≥ 7."),
         ("runs", "run", "runs", "Scheduled runs at this level."),
-        ("success", "complete_success", "%", "Implementation experiments: as 'complete success'."),
+        ("success", "complete_success", "%", "Implementation experiments: as 'fully successful (exact)'."),
         ("valid composition", "status", "%", "Composition experiments: as 'valid composition'."),
         ("tokens / run", "input_tokens, output_tokens", "tokens", "As above."),
         ("tokens / success", "input_tokens, output_tokens", "tokens", "As above."),
@@ -379,8 +380,8 @@ TABLES: dict[str, list[tuple[str, str, str, str]]] = {
         ("attempts", "attempts", "count", "This run's attempts: first generation plus repairs."),
         ("executable", "dagster_executable", "yes/no", "As 'executable', for this run."),
         ("outputs valid", "output_contract_valid", "yes/no", "As 'outputs valid', for this run."),
-        ("outputs as expected", "behaviorally_correct", "yes/no", "As 'outputs as expected', for this run."),
-        ("complete success", "complete_success", "yes/no", "As 'complete success', for this run."),
+        ("exact match", "behaviorally_correct", "yes/no", "As 'exact match', for this run."),
+        ("fully successful (exact)", "complete_success", "yes/no", "As 'fully successful (exact)', for this run."),
         ("cost", "cost_usd", "USD", "This run's cost."),
         ("time", "wall_seconds", "s", "This run's wall time in the bench (the limits apply to it)."),
         ("error", "error", "", "Error message of a failed run."),

@@ -349,27 +349,30 @@ complexity level. The baseline's exact input is saved (`work/request-0.json`).
 (generation failures count as failures; pending runs and infrastructure errors are
 left out), mean ± std of the success rate across replicates, pass@1 and pass@k.
 
-## Scores on what the task specifies
-ServiceCraft's oracle compares a run with one reference solution in exact form (same CSV
-header and order, same row order, same JSON keys), and the reference outputs hold
-columns and keys the task never asks for: 391 of the 472 reference CSVs and 118 of the
-132 reference JSON files. The composition score likewise matches components one to
-one, so a design with an extra validation step or two steps merged into one counts as
-wrong. `bench rescore` adds two scores next to ServiceCraft's, which stay the official
-ones:
+## Two ways to compare with the reference
+The bench reports two comparisons with ServiceCraft's reference, side by side.
+ServiceCraft's (the first row of each pair) stays the official score.
 
-- **outputs as specified**: every output matches the reference on what the task
-  specifies: the artifact's required columns and keys, plus those the prompt names in a
-  sentence about the output or defines as a new quantity (input columns listed in the
-  prompt don't count). Extra columns and keys are allowed; rows are compared as a set
-  unless the prompt states an order for the file. Diagnostic only: unspecified reference
-  columns found in the output under the same or another name.
-- **functionally correct** (composition, provisional): the same data lineage as the
-  reference. Every reference artifact is written; the component writing it reads what
-  the reference component reads, directly, through extra steps only, or within a merged
-  component; nothing depends on a later artifact or on an independent branch; no merge
-  of independent branches; no cycle. Extra, merged (along a chain) and split components
-  are allowed.
+| | Before (ServiceCraft, official) | Added by `bench rescore` |
+|---|---|---|
+| **Output files** | **Exact match**: every output file is identical to the reference file: same columns in the same order, same rows in the same order, same JSON keys | **Requested content matches**: every output file holds the columns and keys the task asks for, with the reference's values; extra columns are fine, and row order counts only when the task asks for one |
+| **Runs** | **Fully successful (exact)**: all six ServiceCraft stages passed, outputs compared exactly | **Fully successful (requested content)**: the first five stages passed and every output file matches on requested content |
+| **Compositions** | **Same structure**: exactly the reference's components, one for one, connected the same way | **Same data flow** (provisional): every output is computed from the same data as in the reference; extra steps (such as validation), steps merged along a chain and split steps are allowed |
+
+Why: the reference files hold columns and keys the task never asks for (391 of the 472
+reference CSVs and 118 of the 132 reference JSON files), so an exact match can't be
+expected; and a correct design with an extra validation step fails "same structure".
+
+What the task asks for is read only from the task graph and the prompt: an output's
+required columns and keys, plus those the prompt names in a sentence about the output or
+defines as a new quantity. Input columns the prompt lists don't count. Row order counts
+when a prompt sentence names the file with a sort phrase. "Same data flow" fails a
+composition when data doesn't reach an output (a missing input, or data reaching it only
+through another reference output), when an output depends on a later output or on an
+independent branch, when independent branches are merged, or on a cycle.
+
+Nothing has to be run again: `bench rescore` compares the files the runs already
+produced.
 
 ```sh
 bench rescore                                   # every experiment
@@ -381,10 +384,11 @@ per reference output with its specified and unspecified columns); runs the self-
 (`selfcheck.csv`: every reference output and graph must pass against itself, and
 perturbations of them must get the expected verdict, e.g. an extra column passes and a
 dropped dependency fails), stopping before any run is touched if one doesn't; recomputes
-every run; checks that a strict pass never fails the new level; and draws a sample of 30
-compositions and 30 output checks for hand labelling (`validation-sample.csv`, half where
-the strict and new scores disagree). Runs scored by this bench version get the specified
-level at scoring time. The rules and their rationale: [docs/validation-plan.md](docs/validation-plan.md).
+every run; checks that an exact match never fails on requested content (and that the same structure
+with every input found is never a different data flow); and draws a sample of 30
+compositions and 30 output files for hand labelling (`validation-sample.csv`, half where
+the two comparisons disagree). Runs scored by this bench version get both comparisons at
+scoring time. The rules and their rationale: [docs/validation-plan.md](docs/validation-plan.md).
 
 ## Models
 Any OpenAI-compatible endpoint; the API key is optional.
@@ -446,7 +450,7 @@ bench status code-1
 bench list                    # all experiments
 bench export -o runs.csv      # one row per run of every experiment (or name some; .jsonl too)
 bench recompute               # recompute measures of existing runs (e.g. made by bench < 0.3)
-bench rescore                 # scores on what the task specifies, with self-checks (see below)
+bench rescore                 # compare on requested content and data flow too (see below)
 bench delete code-1 code-2    # remove experiment folders (asks first; -y to skip)
 ```
 An interactive terminal shows progress bars; otherwise progress is written as
@@ -458,7 +462,7 @@ experiment's download bar). Each run's folder in the zip has `outputs/` (every f
 pipeline wrote), `reference/` (the ground-truth file of each oracle check, at the same path as
 its output), `oracle-checks.json` (each check's result and, when it failed, the first
 difference found: columns, row count, row order or a value), `specified-checks.json`
-(each output compared on what the task specifies, see below), and ServiceCraft's
+(each output compared on requested content, see below), and ServiceCraft's
 `result.json` and logs.
 
 Each run folder (`episodes/<run>/`) holds the exported workspace (all the method

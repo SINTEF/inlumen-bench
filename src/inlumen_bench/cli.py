@@ -496,7 +496,7 @@ def status(name: str) -> None:
                           rate(c, "design_binding_recall"), rate(c, "design_design_correct"), cost(c))
     else:
         table = Table("method", "model", "compositions", "condition", "runs", "pending", "failed", "infra",
-                      "first valid", "final valid", "executable", "complete success", "cost")
+                      "first valid", "final valid", "executable", "fully successful (exact)", "cost")
         for c in summarize(root):
             table.add_row(c["method"], c["model"], str(c["design"]), c["condition"], str(c["episodes"]),
                           str(c["pending"]), str(c["generation_failed"]), str(c["infra"]), rate(c, "initial_valid"),

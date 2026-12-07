@@ -391,24 +391,25 @@ def composition_results(root: Path) -> None:
         "one-to-one": as_percent(df["design_task_one_to_one"]),
         "dependencies found": as_percent(df["design_dependency_recall"]),
         "bindings found": as_percent(df["design_binding_recall"]),
-        "fully correct": as_percent(df["design_design_correct"]),
-        "lineage dependencies": as_percent(df["design_lineage_dependency_recall"]),
-        "lineage bindings": as_percent(df["design_lineage_binding_recall"]),
-        "functionally correct": as_percent(df["design_functional_correct"]),
+        "same structure": as_percent(df["design_design_correct"]),
+        "data-flow dependencies": as_percent(df["design_lineage_dependency_recall"]),
+        "data-flow inputs": as_percent(df["design_lineage_binding_recall"]),
+        "same data flow": as_percent(df["design_functional_correct"]),
         "tool calls / run": num(df["mean_tool_calls"]),
     })
     show_table("Composition (RQ1)", table, percent=(
         "valid composition", "outputs covered", "components found", "one-to-one", "dependencies found",
-        "bindings found", "fully correct", "lineage dependencies", "lineage bindings", "functionally correct"))
+        "bindings found", "same structure", "data-flow dependencies", "data-flow inputs", "same data flow"))
     st.caption("A composition is valid when it passes the structural check (every mandatory output written once, "
                "known inputs, no cycles). Comparison with the reference composition matches components by the "
                "outputs they write (provisional): components, dependencies and bindings (which input each "
-               "component reads) found, and fully correct compositions. Averages are over valid compositions. "
-               "Tool calls are those of the design agent. Functionally correct (provisional): the same data lineage "
-               "as the reference, whatever the components look like: extra steps (such as validation), components "
-               "merged along a chain and split components are allowed; reading an input only through another "
-               "reference artifact, depending on a later artifact or joining independent branches is not. "
-               "Run `bench rescore` to add it to older runs.")
+               "component reads) found. Same structure: exactly the reference's components, one for one, connected "
+               "the same way. Same data flow (provisional): every output is computed from the same data as in the "
+               "reference, whatever the components look like: extra steps (such as validation), components merged "
+               "along a chain and split components are allowed; a missing input, reading data only through another "
+               "reference output, depending on a later output or joining independent branches is not. Averages are "
+               "over valid compositions. Tool calls are those of the design agent. Run `bench rescore` to add the "
+               "data-flow scores to older runs.")
     review_sample(root)
 
 
@@ -464,24 +465,26 @@ def implementation_results(root: Path, exp: Experiment) -> None:
         "Dagster loaded": as_percent(df["dagster_loaded"]),
         "executable": as_percent(df["dagster_executable"]),
         "outputs valid": as_percent(df["output_contract_valid"]),
-        "outputs as expected": as_percent(df["behaviorally_correct"]),
-        "complete success": as_percent(df["complete_success"]),
-        "outputs as specified": as_percent(df["specified_correct"]),
-        "complete (specified)": as_percent(df["complete_specified"]),
-        "specified outputs matching": as_percent(df["specified_outputs_matching"]),
+        "exact match": as_percent(df["behaviorally_correct"]),
+        "fully successful (exact)": as_percent(df["complete_success"]),
+        "requested content matches": as_percent(df["specified_correct"]),
+        "fully successful (requested content)": as_percent(df["complete_specified"]),
+        "output files matching requested content": as_percent(df["specified_outputs_matching"]),
         "mean ± std": [f"{pct(m)} ± {pct(s)}" if m is not None else "—"
                        for m, s in zip(df["success_mean"], df["success_std"])],
         "pass@1": as_percent(df["pass@1"]),
         **({k: as_percent(df[k])} if k else {}),
-    }), percent=tuple(c for c in ("Dagster loaded", "executable", "outputs valid", "outputs as expected",
-                                  "complete success", "outputs as specified", "complete (specified)",
-                                  "specified outputs matching", "pass@1", k) if c))
+    }), percent=tuple(c for c in ("Dagster loaded", "executable", "outputs valid", "exact match",
+                                  "fully successful (exact)", "requested content matches", "fully successful (requested content)",
+                                  "output files matching requested content", "pass@1", k) if c))
     note = ("Rates use every finished run (generation failures count as failures); pending runs and "
             "infrastructure errors are left out. Executable: Dagster completed the run; outputs valid: every "
-            "output passed its contract (schema); as expected: outputs match the reference behaviour. "
-            "As specified: outputs match the reference on what the task specifies (required columns and keys and "
-            "those the prompt names for the output; extra ones allowed; rows as a set unless an order is stated). "
-            "ServiceCraft's strict scores stay the official ones; run `bench rescore` for older runs.")
+            "output passed its contract (schema). Exact match (ServiceCraft, the official score): every output "
+            "file is identical to the reference file: same columns in the same order, same rows in the same order, "
+            "same JSON keys, even those the task never asked for. Requested content matches: every output file has "
+            "the columns and keys the task asked for, with the reference's values; extra columns are fine and row "
+            "order only counts when the task asks for one. Fully successful: every stage passed, with the outputs "
+            "compared exactly or on requested content. Run `bench rescore` for older runs.")
     if exp.designs:
         note += (" ServiceCraft's graph check expects the reference component names, so code from generated "
                  "compositions usually fails it; compare execution, outputs and behaviour.")
@@ -585,8 +588,8 @@ def runs_tab(root: Path, exp: Experiment, rows: list[dict], running: bool) -> No
            {"attempts": (r.get("implementation") or {}).get("attempts"),
             **{label: _score(r, key) for key, label in (("dagster_executable", "executable"),
                                                         ("output_contract_valid", "outputs valid"),
-                                                        ("behaviorally_correct", "outputs as expected"),
-                                                        ("complete_success", "complete success"))}}),
+                                                        ("behaviorally_correct", "exact match"),
+                                                        ("complete_success", "fully successful (exact)"))}}),
         "cost": usd((r.get("usage") or {}).get("cost_usd")),
         "time": secs((r.get("budget") or {}).get("elapsed_s")),
         "error": r.get("error") or "",
@@ -718,15 +721,16 @@ def run_composition(root: Path, ep_dir: Path, state: dict, exp: Experiment) -> N
         m[1].metric("Components found", pct(score.get("task_recall")))
         m[2].metric("Dependencies found", pct(score.get("dependency_recall")))
         m[3].metric("Bindings found", pct(score.get("binding_recall")))
-        m[4].metric("Fully correct", "yes" if score.get("design_correct") else "no")
+        m[4].metric("Same structure", "yes" if score.get("design_correct") else "no")
         if "functional_correct" in score:
-            st.markdown("**Same data lineage as the reference** (functional, provisional)")
+            st.markdown("**Same data flow as the reference** (provisional): every output computed from the same "
+                        "data, extra and merged steps allowed")
             f = st.columns(5)
-            f[0].metric("Lineage dependencies", pct(score.get("lineage_dependency_recall")))
-            f[1].metric("Lineage bindings", pct(score.get("lineage_binding_recall")))
-            f[2].metric("Functionally correct", "yes" if score.get("functional_correct") else "no")
-            lineage = {"Missing lineage": score.get("missing_lineage"),
-                       "Unsound lineage": score.get("unsound_lineage")}
+            f[0].metric("Data-flow dependencies", pct(score.get("lineage_dependency_recall")))
+            f[1].metric("Data-flow inputs", pct(score.get("lineage_binding_recall")))
+            f[2].metric("Same data flow", "yes" if score.get("functional_correct") else "no")
+            lineage = {"Data not reaching the output": score.get("missing_lineage"),
+                       "Wrong dependencies": score.get("unsound_lineage")}
             for k, v in lineage.items():
                 if v:
                     st.markdown(f"- **{k}**: " + ", ".join(f"`{x}`" for x in v))
@@ -852,7 +856,7 @@ def run_execution(state: dict) -> None:
     m[0].metric("Dagster loaded", "yes" if ex.get("loaded") else "no")
     m[1].metric("Completed", "yes" if ex.get("completed") else "no")
     m[2].metric("Outputs valid", f"{ex.get('outputs_valid', 0)}/{ex.get('outputs_checked', 0)}")
-    m[3].metric("Outputs as expected", f"{ex.get('outputs_matching_reference', 0)}/{ex.get('outputs_compared', 0)}")
+    m[3].metric("Exact match", f"{ex.get('outputs_matching_reference', 0)}/{ex.get('outputs_compared', 0)}")
     if ex.get("static_errors"):
         st.error("Static check: " + "; ".join(ex["static_errors"]))
     if ex.get("failed_components"):
@@ -867,9 +871,9 @@ def run_execution(state: dict) -> None:
                f"{secs(ex.get('dagster_step_seconds'))} · evaluation {secs(ex.get('evaluation_seconds'))}")
     specified = state.get("specified") or {}
     if specified.get("checks"):
-        st.markdown(f"**Outputs on what the task specifies**: {specified.get('passed', 0)}/"
-                    f"{specified.get('compared', 0)} match"
-                    + (" · complete at the specified level" if specified.get("complete") else ""))
+        st.markdown(f"**Requested content matches**: {specified.get('passed', 0)}/"
+                    f"{specified.get('compared', 0)} output files"
+                    + (" · fully successful (requested content)" if specified.get("complete") else ""))
         st.dataframe(pd.DataFrame([{
             "output": c["artifact"], "status": c["status"], "difference": c.get("difference", ""),
             "specified": c.get("specified_columns", c.get("specified_keys")),
