@@ -22,7 +22,18 @@ from .runner import Experiment, episode_state
 
 SCORE_KEYS = ("dagster_executable", "output_contract_valid", "behaviorally_correct", "complete_success")
 DESIGN_KEYS = ("artifact_coverage", "task_recall", "task_one_to_one", "dependency_recall", "binding_recall",
-               "design_correct")
+               "design_correct", "lineage_dependency_recall", "lineage_binding_recall", "functional_correct")
+# Outputs at the specified level (see `specified`), next to ServiceCraft's strict scores.
+SPECIFIED_KEYS = ("specified_correct", "complete_specified")
+
+
+def specified_scores(row: dict) -> dict:
+    """specified_correct (every oracle output matches on what the task specifies) and
+    complete_specified (that, with every earlier ServiceCraft stage passed); None when not scored."""
+    s = row.get("specified") or {}
+    if "all_pass" not in s:
+        return {"specified_correct": None, "complete_specified": None}
+    return {"specified_correct": s.get("all_pass"), "complete_specified": s.get("complete")}
 STATIC_KEYS = ("files", "physical_lines", "syntax_valid",
                *(f"{t}_{k}" for t in STATIC_TOOLS for k in ("findings", "flagged_lines", "line_fraction")),
                "pylint_error", "pylint_warning", "pylint_refactor", "pylint_convention",
@@ -142,6 +153,13 @@ def summarize(root: Path, group_by: tuple[str, ...] = DEFAULT_GROUPS) -> list[di
         for score in SCORE_KEYS:
             hits = sum(1 for r in decided if (r.get("scores") or {}).get(score) == 1)
             cell[score] = round(hits / len(decided), 4) if decided else None
+        # The specified level: over decided runs too; a run never scored counts as a failure.
+        for score in SPECIFIED_KEYS:
+            hits = sum(1 for r in decided if specified_scores(r)[score] == 1)
+            cell[score] = round(hits / len(decided), 4) if decided else None
+        checked = [r["specified"] for r in decided if (r.get("specified") or {}).get("compared")]
+        cell["specified_outputs_matching"] = (round(sum(s["passed"] for s in checked)
+                                                    / sum(s["compared"] for s in checked), 4) if checked else None)
 
         # Success rate per replicate (over cases), to show spread across replicates.
         by_rep: dict[int, list[int]] = {}
@@ -259,6 +277,9 @@ def run_row(experiment: str, row: dict) -> dict:
         "extra_dependencies": score.get("dependency_extra"),
         "missing_bindings": len(score.get("missing_bindings") or []) if score else None,
         "extra_bindings": len(score.get("extra_bindings") or []) if score else None,
+        "functional_method": score.get("functional_method"),
+        "missing_lineage": len(score.get("missing_lineage") or []) if "missing_lineage" in score else None,
+        "unsound_lineage": len(score.get("unsound_lineage") or []) if "unsound_lineage" in score else None,
         "composition_tool_calls": tool_calls(trace)[0],
         "failed_tool_calls": tool_calls(trace)[1],
         "composition_repaired": trace.get("repaired"),
@@ -282,6 +303,11 @@ def run_row(experiment: str, row: dict) -> dict:
         "definition_graph_score": ex.get("definition_graph_score"),
         **{f"stage_{k}": stages.get(k) for k in EVALUATION_STAGES},
         **{k: scores.get(k) for k in SCORE_KEYS},
+        # Outputs at the specified level (see `specified`)
+        "specified_outputs_compared": (row.get("specified") or {}).get("compared"),
+        "specified_outputs_matching": (row.get("specified") or {}).get("passed"),
+        "unspecified_columns_found": (row.get("specified") or {}).get("unspecified_columns_matched"),
+        **specified_scores(row),
         # RQ2: static diagnostics of the submission (ServiceCraft's static stage)
         **{f"static_{k}": static.get(k) for k in STATIC_KEYS},
         # RQ3: tokens, cost and time

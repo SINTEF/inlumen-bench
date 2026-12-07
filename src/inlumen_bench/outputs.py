@@ -7,6 +7,7 @@ than once has an entry in several batches; the latest one counts. The zip holds:
 - `outputs/`: every file the pipeline wrote, as produced;
 - `reference/`: the ground-truth file of each oracle check, at the same path as the output it is
   compared with, so `outputs/x.csv` and `reference/x.csv` sit side by side;
+- `specified-checks.json`: each output compared on what the task specifies (see `specified`);
 - `oracle-checks.json`: each check (artifact, kind, tolerances, pass or fail) and, for a failed
   one, the first difference found (columns, row count, row order, a value);
 - `result.json` and `logs/`: ServiceCraft's full result and its logs for the run;
@@ -163,6 +164,13 @@ def add_run(archive: zipfile.ZipFile, root: Path, run_id: str, case_id: str, cor
             **{k: oracle[k] for k in ("atol", "rtol", "options") if k in oracle},
         })
     archive.writestr(f"{prefix}oracle-checks.json", json.dumps(summary, indent=1) + "\n")
+    try:
+        from .specified import score_outputs
+        from .spec import load_case
+        specified = score_outputs(load_case(corpus_root, case_id), artifacts, case_dir)
+        archive.writestr(f"{prefix}specified-checks.json", json.dumps(specified, indent=1) + "\n")
+    except (OSError, ValueError, KeyError):
+        specified = None
     if result_file.is_file():
         archive.write(result_file, f"{prefix}result.json")
     for log in sorted(attempt.glob("*.log")):
@@ -174,6 +182,9 @@ def add_run(archive: zipfile.ZipFile, root: Path, run_id: str, case_id: str, cor
         "reference/  the ground-truth file of each oracle check, at the same path as its output\n"
         f"oracle-checks.json  {len(summary)} checks, {passed} passed: artifact, kind, tolerances, "
         f"status and, for a failed check, the first difference found\n"
+        + (f"specified-checks.json  {specified['passed']} of {specified['compared']} outputs match on what "
+           "the task specifies (required and prompt-named columns and keys; extra ones allowed)\n"
+           if specified else "") +
         "result.json, logs/  ServiceCraft's full result and logs\n\n"
         "ServiceCraft's oracle compares a CSV's columns (same set and order), rows (same order) and "
         "values (numbers within the tolerances), and a JSON file's keys and values at every level.\n"))

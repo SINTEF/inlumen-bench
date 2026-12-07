@@ -95,6 +95,18 @@ _add("RQ1 composition", [
                               "component / reference bindings."),
     ("design_correct", "0/1", "Complete design correctness: every component maps one to one, no extra "
                               "components, every reference dependency found and no extra dependencies."),
+    ("lineage_dependency_recall", "0–1", "Functional level: (reference artifact ← upstream artifact) pairs whose "
+                                         "artifact's generated producer reads the upstream artifact directly, "
+                                         "through extra steps only, or as its own output (merged) / all such pairs."),
+    ("lineage_binding_recall", "0–1", "Functional level: (reference artifact ← input file) pairs found as in "
+                                      "'lineage_dependency_recall' / all such pairs."),
+    ("functional_correct", "0/1", "Functionally correct composition: every reference artifact written, every "
+                                  "lineage pair found, no artifact depending on one computed after it or on an "
+                                  "independent branch, no merge of independent branches, no cycle. Extra, merged "
+                                  "(along a chain) and split components are allowed. Provisional."),
+    ("functional_method", "", "Version of the functional rule."),
+    ("missing_lineage", "count", "Lineage pairs not found."),
+    ("unsound_lineage", "count", "Dependencies on artifacts computed after, or on an independent branch."),
     ("missing_components", "count", "Reference components with no match."),
     ("extra_components", "count", "Generated components that match no reference component."),
     ("split_components", "count", "Reference components matched by several generated components."),
@@ -144,6 +156,17 @@ _add(f"RQ2 execution ({SC})", [
     ("output_contract_valid", "0/1", "Stage 5 passed."),
     ("behaviorally_correct", "0/1", "Stage 6 passed."),
     ("complete_success", "0/1", "All six stages passed."),
+])
+_add("Outputs at the specified level", [
+    ("specified_outputs_compared", "count", "Oracle outputs compared on what the task specifies."),
+    ("specified_outputs_matching", "count", "Outputs whose specified columns (CSV) or keys (JSON) are present and "
+                                            "match the reference within tolerance; extra columns and keys allowed, "
+                                            "rows compared as a set unless the prompt states an order."),
+    ("unspecified_columns_found", "count", "Diagnostic, never counted: unspecified reference columns whose values "
+                                           "the output holds, under the same or another name."),
+    ("specified_correct", "0/1", "Every oracle output matches at the specified level."),
+    ("complete_specified", "0/1", "Stages 1–5 passed and every output matches at the specified level "
+                                  "(complete success with the oracle at the specified level)."),
 ])
 _static = [
     ("static_files", "count", "Python files measured (the whole submission)."),
@@ -256,6 +279,15 @@ TABLES: dict[str, list[tuple[str, str, str, str]]] = {
          "reference component matches one-to-one, same number of components, every reference dependency found "
          "and no extra dependency. Bindings are not part of it. Multiply by 'valid composition' for the share of "
          "finished runs."),
+        ("lineage dependencies", "lineage_dependency_recall", "%", "Functional level: mean, over valid "
+         "compositions, of the share of the reference's (artifact ← upstream artifact) pairs found, directly, "
+         "through extra steps only, or within a merged component."),
+        ("lineage bindings", "lineage_binding_recall", "%", "Functional level: as 'lineage dependencies' for "
+         "(artifact ← input file) pairs."),
+        ("functionally correct", "functional_correct", "%", "Share of VALID compositions with the same data lineage "
+         "as the reference: every artifact written, every lineage pair found, no dependency on a later artifact or "
+         "an independent branch, no cycle. Extra, merged (along a chain) and split components are allowed. "
+         "Provisional."),
         ("tool calls / run", "composition_tool_calls", "count", "Mean tool calls of the design "
          "agent per run. Ungrounded: 1 (one request)."),
     ],
@@ -286,6 +318,13 @@ TABLES: dict[str, list[tuple[str, str, str, str]]] = {
          "(stage 6, oracle)."),
         ("complete success", "complete_success", "%", f"{_RATE.capitalize()} that passed all six ServiceCraft "
          "stages: submission, static, definition graph, execution, contracts, oracle."),
+        ("outputs as specified", "specified_correct", "%", f"{_RATE.capitalize()} whose outputs all match the "
+         "reference on what the task specifies: the required columns and keys plus those the prompt names for the "
+         "output; extra columns and keys allowed; rows as a set unless the prompt states an order."),
+        ("complete (specified)", "complete_specified", "%", f"{_RATE.capitalize()} that passed stages 1–5 and "
+         "whose outputs all match at the specified level."),
+        ("specified outputs matching", "specified_outputs_matching", "%", "All outputs matching at the specified "
+         "level / all outputs compared, over scored runs."),
         ("mean ± std", "complete_success", "%", "Complete success computed per replicate (over the cases), then "
          "mean and standard deviation across replicates."),
         ("pass@1", "complete_success", "%", "Unbiased pass@1 per case over its replicates (Chen et al., 2021), "

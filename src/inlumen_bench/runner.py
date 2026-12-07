@@ -626,6 +626,11 @@ def recompute(root: Path, corpus: Corpus) -> int:
             state["static"] = metrics.static_summary(result)
             state.setdefault("stages", {name: (result.get("stages") or {}).get(name, {}).get("status")
                                         for name in metrics.EVALUATION_STAGES})
+        if exp.stage != "design" and state.get("stages"):
+            from .specified import for_run
+            outcome = for_run(root, ep["id"], ep["case_id"], corpus.root, state.get("stages"))
+            if outcome is not None:
+                state["specified"] = outcome
         if state.get("status") == "infra_error" and is_model_failure(state.get("error")):
             state["status"] = "generation_failed"  # labelled before the bench knew it as a model failure
         if state.get("error") and state.get("status") == "generation_failed":

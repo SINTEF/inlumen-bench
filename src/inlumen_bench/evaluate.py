@@ -124,7 +124,7 @@ def evaluate_experiment(root: Path, corpus: Corpus, log=print, activity=None,
     _run_batches(corpus, [batch for batch, _ in jobs], max(1, workers), len(entries), log, progress)
 
     for batch, group in jobs:
-        _record(batch, {by_entry[e["id"]] for e in group}, waiting, by_entry, events)
+        _record(batch, {by_entry[e["id"]] for e in group}, waiting, by_entry, events, root, corpus.root)
     return jobs[-1][0]
 
 
@@ -159,7 +159,8 @@ def _run_batches(corpus: Corpus, batches: list[Path], workers: int, total: int, 
     log(f"evaluated {sum(_processed(b / 'output') for b in batches)}/{total}")
 
 
-def _record(batch: Path, episode_ids: set[str], waiting: list[Path], by_entry: dict, events: dict) -> None:
+def _record(batch: Path, episode_ids: set[str], waiting: list[Path], by_entry: dict, events: dict,
+            root: Path | None = None, corpus_root: Path | None = None) -> None:
     """Writes one batch's ServiceCraft results into its episodes."""
     rows = {}
     results = batch / "output/results.jsonl"
@@ -186,6 +187,14 @@ def _record(batch: Path, episode_ids: set[str], waiting: list[Path], by_entry: d
             result = json.loads((report / "result.json").read_text())
             state["execution"] = execution_summary(result, report)
             state["static"] = static_summary(result)
+        if root is not None and corpus_root is not None and row.get("stages"):
+            from .specified import for_run
+            try:  # the strict score stays the official one; never let this block recording it
+                outcome = for_run(root, ep_dir.name, state["case_id"], corpus_root, row.get("stages"))
+            except Exception as exc:  # noqa: BLE001
+                outcome = {"error": str(exc)[:300]}
+            if outcome is not None:
+                state["specified"] = outcome
         if row.get("status") == "evaluated":
             state["status"] = "evaluated"
         events[ep_dir.name].emit("phase_finished", phase="evaluate", scores=row.get("scores"))

@@ -349,6 +349,43 @@ complexity level. The baseline's exact input is saved (`work/request-0.json`).
 (generation failures count as failures; pending runs and infrastructure errors are
 left out), mean ± std of the success rate across replicates, pass@1 and pass@k.
 
+## Scores on what the task specifies
+ServiceCraft's oracle compares a run with one reference solution in exact form (same CSV
+header and order, same row order, same JSON keys), and the reference outputs hold
+columns and keys the task never asks for: 391 of the 472 reference CSVs and 118 of the
+132 reference JSON files. The composition score likewise matches components one to
+one, so a design with an extra validation step or two steps merged into one counts as
+wrong. `bench rescore` adds two scores next to ServiceCraft's, which stay the official
+ones:
+
+- **outputs as specified**: every output matches the reference on what the task
+  specifies: the artifact's required columns and keys, plus those the prompt names in a
+  sentence about the output or defines as a new quantity (input columns listed in the
+  prompt don't count). Extra columns and keys are allowed; rows are compared as a set
+  unless the prompt states an order for the file. Diagnostic only: unspecified reference
+  columns found in the output under the same or another name.
+- **functionally correct** (composition, provisional): the same data lineage as the
+  reference. Every reference artifact is written; the component writing it reads what
+  the reference component reads, directly, through extra steps only, or within a merged
+  component; nothing depends on a later artifact or on an independent branch; no merge
+  of independent branches; no cycle. Extra, merged (along a chain) and split components
+  are allowed.
+
+```sh
+bench rescore                                   # every experiment
+bench rescore full-100-v1.0.2 --sample-from full-100-v1.0.2
+```
+In one step, with no model calls, it writes to `exports/`: the specification of every
+case (`specification/<case>.json`) and the benchmark audit (`spec-audit.csv`, one row
+per reference output with its specified and unspecified columns); runs the self-check
+(`selfcheck.csv`: every reference output and graph must pass against itself, and
+perturbations of them must get the expected verdict, e.g. an extra column passes and a
+dropped dependency fails), stopping before any run is touched if one doesn't; recomputes
+every run; checks that a strict pass never fails the new level; and draws a sample of 30
+compositions and 30 output checks for hand labelling (`validation-sample.csv`, half where
+the strict and new scores disagree). Runs scored by this bench version get the specified
+level at scoring time. The rules and their rationale: [docs/validation-plan.md](docs/validation-plan.md).
+
 ## Models
 Any OpenAI-compatible endpoint; the API key is optional.
 ```sh
@@ -409,6 +446,7 @@ bench status code-1
 bench list                    # all experiments
 bench export -o runs.csv      # one row per run of every experiment (or name some; .jsonl too)
 bench recompute               # recompute measures of existing runs (e.g. made by bench < 0.3)
+bench rescore                 # scores on what the task specifies, with self-checks (see below)
 bench delete code-1 code-2    # remove experiment folders (asks first; -y to skip)
 ```
 An interactive terminal shows progress bars; otherwise progress is written as
@@ -419,7 +457,8 @@ a zip (run page, Execution tab), or those of every scored run of an experiment (
 experiment's download bar). Each run's folder in the zip has `outputs/` (every file the
 pipeline wrote), `reference/` (the ground-truth file of each oracle check, at the same path as
 its output), `oracle-checks.json` (each check's result and, when it failed, the first
-difference found: columns, row count, row order or a value), and ServiceCraft's
+difference found: columns, row count, row order or a value), `specified-checks.json`
+(each output compared on what the task specifies, see below), and ServiceCraft's
 `result.json` and logs.
 
 Each run folder (`episodes/<run>/`) holds the exported workspace (all the method

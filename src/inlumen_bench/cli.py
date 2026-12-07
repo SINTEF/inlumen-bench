@@ -432,6 +432,28 @@ def recompute_cmd(names: list[str] = typer.Argument(None, help="Experiments; def
         console.print(f"{root.name}: {recompute(root, corpus)} runs updated")
 
 
+@app.command("rescore")
+def rescore_cmd(names: list[str] = typer.Argument(None, help="Experiments; default: all."),
+                exports: Path = typer.Option(Path("exports"), "--exports", help="Folder for the specification, "
+                                             "audit, self-check and labelling sample."),
+                sample_from: list[str] = typer.Option(None, "--sample-from", help="Experiment to draw the "
+                                                      "labelling sample from (repeatable); default: all rescored."),
+                ) -> None:
+    """Specified and functional scores for every run, in one step (no model calls).
+
+    Works out what each case specifies, checks the scores on every case (controls and
+    perturbations; stops on any unexpected verdict), recomputes every run, checks that a
+    strict pass never fails the new level, and writes a sample for hand labelling."""
+    from .rescore import run as rescore
+
+    runs = STATE["runs_dir"]
+    roots = [runs / n for n in names] if names else sorted(p.parent for p in runs.glob("*/experiment.json"))
+    code = rescore(_corpus(), roots, exports, log=console.print,
+                   sample_from=[runs / n for n in sample_from] if sample_from else None)
+    if code:
+        raise typer.Exit(code)
+
+
 @app.command()
 def export(names: list[str] = typer.Argument(None, help="Experiments; default: all."),
            output: Path = typer.Option(Path("runs.csv"), "--output", "-o", help=".csv or .jsonl"),
